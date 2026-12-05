@@ -27,6 +27,7 @@ from custom_components.energy_data.const import (
     OPT_CNMC_POSTAL_CODE,
     OPT_ENERGY_PRICE_ENTITY,
     OPT_POWER_CHARGE_ENTITY,
+    OPT_TARIFF_PROFILES,
 )
 from custom_components.energy_data.models import (
     ConsumptionReading,
@@ -112,6 +113,22 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
                     "electricity_taxable": True,
                 }
             ],
+            OPT_TARIFF_PROFILES: [
+                {
+                    "id": "market-offer",
+                    "name": "Market offer",
+                    OPT_ENERGY_PRICE_ENTITY: "sensor.market_energy_price",
+                    OPT_ADDITIONAL_CHARGES: [
+                        {
+                            "id": "service",
+                            "name": "Service fee",
+                            "entity_id": "sensor.market_service_fee",
+                            "basis": "per_kwh",
+                            "electricity_taxable": False,
+                        }
+                    ],
+                }
+            ],
         },
         source=SOURCE_USER,
         title="Test supply",
@@ -120,6 +137,20 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
         minor_version=1,
         discovery_keys={},
         subentries_data=(),
+    )
+    history_query = AsyncMock(
+        side_effect=lambda _hass, entity_ids, readings: {
+            entity_id: {
+                int(readings[0].timestamp.timestamp()): Decimal(
+                    "0.2"
+                    if entity_id == "sensor.hourly_energy_price"
+                    else "0.4"
+                    if entity_id == "sensor.market_energy_price"
+                    else "0.24"
+                )
+            }
+            for entity_id in entity_ids
+        }
     )
     with (
         patch(
@@ -132,18 +163,7 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
         ),
         patch(
             "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
-            new=AsyncMock(
-                side_effect=lambda _hass, entity_ids, readings: {
-                    entity_id: {
-                        int(readings[0].timestamp.timestamp()): Decimal(
-                            "0.2"
-                            if entity_id == "sensor.hourly_energy_price"
-                            else "0.24"
-                        )
-                    }
-                    for entity_id in entity_ids
-                }
-            ),
+            new=history_query,
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
@@ -152,6 +172,14 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
         await hass.config_entries.async_add(entry)
 
     assert entry.state is ConfigEntryState.LOADED
+    history_query.assert_awaited_once()
+    assert history_query.await_args.args[1] == {
+        "sensor.hourly_energy_price",
+        "sensor.daily_power_charge",
+        "sensor.community_fee",
+        "sensor.market_energy_price",
+        "sensor.market_service_fee",
+    }
     supply_id = hashlib.sha256(CUPS.encode()).hexdigest()[:20]
     entity_registry = er.async_get(hass)
     consumption_entity_id = entity_registry.async_get_entity_id(
@@ -194,6 +222,23 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
     assert hass.states.get(latest_tariff_cost_entity_id).state == "0.56"
     assert tariff_coverage_entity_id is not None
     assert hass.states.get(tariff_coverage_entity_id).state == "partial"
+    market_cost_entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{supply_id}_tariff_profile_market-offer_latest_tariff_cost",
+    )
+    assert market_cost_entity_id is not None
+    assert hass.states.get(market_cost_entity_id).state == "0.8"
+    assert (
+        "Market offer"
+        in hass.states.get(market_cost_entity_id).attributes["friendly_name"]
+    )
+    market_charge_entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{supply_id}_tariff_profile_market-offer_additional_charge_service",
+    )
+    assert market_charge_entity_id is not None
     assert additional_charges_entity_id is not None
     assert community_fee_entity_id is not None
     assert hass.states.get(community_fee_entity_id).state == "unknown"
@@ -247,6 +292,22 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
     assert (
         entity_registry.async_get_entity_id(
             "sensor", DOMAIN, f"{supply_id}_additional_charge_community_fee"
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{supply_id}_tariff_profile_market-offer_latest_tariff_cost",
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{supply_id}_tariff_profile_market-offer_additional_charge_service",
         )
         is None
     )

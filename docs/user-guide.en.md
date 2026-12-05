@@ -32,19 +32,28 @@ removing all entries, then restart Home Assistant.
    place credentials in logs, issue reports, diagnostics or test data.
 2. Select one of the supplies returned by Datadis. Each config entry represents
    one CUPS; create another entry for each additional supply.
-3. Open the entry's **Configure** screen to choose optional tariff inputs and,
-   separately, whether to enable the CNMC estimate.
+3. Open the entry's **Configure** screen to edit the default tariff profile,
+   add independent profiles and, separately, decide whether to enable the
+   CNMC estimate.
 
 The integration refreshes provider data daily. Datadis may publish readings
 with a delay, and data availability can differ by distributor. Missing values
 are not treated as zero.
 
-## Configure tariff inputs
+## Configure tariff profiles
 
-Select Home Assistant sensor entities with hourly Recorder history. Inputs are
-validated for availability, numeric value, `measurement` state class and
-expected unit. The integration uses historical statistics for the reading
-time; it does not apply the sensor's current state to past consumption.
+Each profile is a named collection of Home Assistant sensors calculated
+independently. The default profile preserves existing options; use **Manage
+tariff profiles** to add, edit or remove other profiles. Each profile needs
+its own hourly energy-price sensor and can represent PVPC, a market offer or
+another scenario. The integration does not classify profiles or limit their
+number.
+
+For each profile, select Home Assistant sensor entities with hourly Recorder
+history. Inputs are validated for availability, numeric value, `measurement`
+state class and expected unit. The integration uses historical statistics for
+the reading time; it does not apply the sensor's current state to past
+consumption.
 
 | Input | Unit | Notes |
 |---|---|---|
@@ -55,8 +64,9 @@ time; it does not apply the sensor's current state to past consumption.
 | Electricity tax and VAT | `%` | Optional tax rates. |
 | Export compensation | `€/kWh` | Optional price for exported energy. |
 
-You can configure any number of additional charges. Give each a unique name,
-select a historical sensor, and choose a basis:
+Each profile can have any number of its own additional charges. Give each a
+name that is unique within that profile, select a historical sensor, and
+choose a basis:
 
 - **Per kWh:** the sensor's hourly rate is multiplied by hourly consumption.
 - **Per day:** the daily amount is divided among the actual hours in that
@@ -91,11 +101,14 @@ Energy Data accepts compatible generic sensors; it does not require or detect
 ## Entities and statistics
 
 The integration creates sensors for available consumption, export, generation,
-self-consumption, maximum demand, data quality, synchronization time, tariff
-coverage and configured cost summaries. A synchronize button requests a
-provider update. A reprocess button recalculates statistics from locally stored
-readings and Recorder prices without contacting Datadis. If an action fails,
-Home Assistant reports the error instead of treating it as successful.
+self-consumption, maximum demand, data quality, synchronization time and
+monthly cost summaries. Tariff-cost sensors are exposed per profile and their
+names include the profile; additional profiles also get their own entities
+for each charge. The full historical cost series/table is still pending. A
+synchronize button requests a provider update. A reprocess button recalculates
+statistics from locally stored readings and Recorder prices without contacting
+Datadis. If an action fails, Home Assistant reports the error instead of
+treating it as successful.
 
 Only readings labelled as measured and with an unambiguous timestamp are
 imported into the measured long-term statistics. Estimated readings and
@@ -109,10 +122,11 @@ import; otherwise the energy may be counted twice.
 ## CNMC estimate and data sharing
 
 CNMC PVPC simulation is disabled by default and configured separately for each
-supply. Enabling the option makes its button available; the actual request is
-made only when you press that button. The request sends supply and postal-code
-information, contracted powers and the complete measured consumption curve
-required for the selected period to the external CNMC simulator.
+supply, independently from tariff profiles. Enabling the option makes its
+button available; the actual request is made only when you press that button.
+The request sends supply and postal-code information, contracted powers and the
+complete measured consumption curve required for the selected period to the
+external CNMC simulator.
 
 Do not enable this feature unless you agree to that transfer. The service
 contract, result semantics and retention behavior have not been independently

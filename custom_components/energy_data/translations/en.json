@@ -42,10 +42,12 @@
     "step": {
       "init": {
         "title": "Configure energy pricing",
-        "description": "Configure the fixed tariff inputs and any number of additional charges. Missing historical values make the tariff estimate partial. Enabling CNMC allows the estimate button to send your CUPS, postal code, contracted powers and complete measured consumption curve to the external CNMC simulator.",
+        "description": "Configure the default tariff profile, any additional named profiles, and their charges. Each profile is a separate collection of sensors and is calculated from its own history. Missing historical values make that profile's estimate partial. Enabling CNMC allows the estimate button to send your CUPS, postal code, contracted powers and complete measured consumption curve to the external CNMC simulator.",
         "menu_options": {
           "tariff": "Configure tariff sensors",
           "additional_charges": "Manage additional charges",
+          "tariff_profiles": "Manage tariff profiles",
+          "cnmc": "Configure CNMC simulation",
           "finish": "Save"
         }
       },
@@ -53,15 +55,71 @@
         "title": "Configure tariff sensors",
         "description": "Select sensors with measurement history. Daily charges are divided across the local day's hours. The power sensor must provide the total daily charge already combined across all periods; Energy Data does not model power periods. Electricity tax applies to energy, power, social-bonus funding and export credit; VAT also includes meter rent and all additional charges.",
         "data": {
+          "tariff_profile_name": "Default tariff profile name",
           "energy_price_entity": "Hourly energy-price sensor",
           "power_charge_entity": "Total daily power charge sensor (€/day)",
           "meter_rent_entity": "Meter rental sensor (€/day)",
           "social_bonus_entity": "Social-bonus funding sensor (€/day)",
           "electricity_tax_entity": "Electricity tax sensor (%)",
           "vat_entity": "VAT sensor (%)",
-          "export_compensation_entity": "Export compensation sensor (€/kWh)",
+          "export_compensation_entity": "Export compensation sensor (€/kWh)"
+        }
+      },
+      "cnmc": {
+        "title": "Configure CNMC simulation",
+        "description": "This setting is separate from tariff profiles. The estimate button sends the configured supply, postal code, contracted powers and complete measured consumption curve to the external CNMC simulator only when enabled.",
+        "data": {
           "cnmc_enabled": "Enable CNMC PVPC simulation (external data sharing)",
           "cnmc_postal_code": "Postal code for the CNMC estimate"
+        }
+      },
+      "tariff_profiles": {
+        "title": "Manage tariff profiles",
+        "description": "Each profile is calculated independently using its own hourly sensor history. The default profile keeps the existing tariff sensor identities.",
+        "menu_options": {
+          "add_tariff_profile": "Add a tariff profile",
+          "edit_tariff_profile": "Edit a tariff profile",
+          "remove_tariff_profile": "Remove a tariff profile",
+          "profile_additional_charges": "Manage profile charges",
+          "back_to_settings": "Back to settings"
+        }
+      },
+      "add_tariff_profile": {
+        "title": "Add a tariff profile",
+        "data": {
+          "name": "Profile name"
+        }
+      },
+      "edit_tariff_profile": {
+        "title": "Choose a tariff profile to edit",
+        "data": {
+          "profile_id": "Tariff profile"
+        }
+      },
+      "edit_tariff_profile_details": {
+        "title": "Configure tariff profile",
+        "description": "Select sensors with hourly measurement history. Optional components are calculated only when their selected histories are available.",
+        "data": {
+          "name": "Profile name",
+          "energy_price_entity": "Hourly energy-price sensor",
+          "power_charge_entity": "Total daily power charge sensor (€/day)",
+          "meter_rent_entity": "Meter rental sensor (€/day)",
+          "social_bonus_entity": "Social-bonus funding sensor (€/day)",
+          "electricity_tax_entity": "Electricity tax sensor (%)",
+          "vat_entity": "VAT sensor (%)",
+          "export_compensation_entity": "Export compensation sensor (€/kWh)"
+        }
+      },
+      "remove_tariff_profile": {
+        "title": "Choose a tariff profile to remove",
+        "data": {
+          "profile_id": "Tariff profile"
+        }
+      },
+      "profile_additional_charges": {
+        "title": "Choose a profile for additional charges",
+        "data": {
+          "profile_id": "Tariff profile"
         }
       },
       "additional_charges": {
@@ -126,6 +184,10 @@
       "invalid_value": "The sensor value must be a finite number.",
       "invalid_postal_code": "Enter a five-digit postal code to enable CNMC.",
       "energy_price_required": "Select an hourly energy-price sensor before saving.",
+      "invalid_tariff_profile_name": "Enter a profile name of up to 64 characters.",
+      "duplicate_tariff_profile_name": "Each tariff profile must have a unique name.",
+      "invalid_tariff_profile": "The selected tariff profile is no longer available.",
+      "invalid_cnmc_enabled": "Choose whether to enable the CNMC simulation.",
       "invalid_extra_charge_name": "Enter a charge name of up to 64 characters.",
       "duplicate_extra_charge_name": "Each additional charge must have a unique name.",
       "invalid_extra_charge_basis": "Choose a supported charge basis.",
@@ -191,16 +253,16 @@
         "name": "Energy-cost data cutoff"
       },
       "latest_tariff_cost": {
-        "name": "Latest hourly market-tariff estimate"
+        "name": "{profile_name}: latest hourly tariff estimate"
       },
       "month_tariff_cost": {
-        "name": "Market-tariff cost from complete days"
+        "name": "{profile_name}: tariff cost from complete days"
       },
       "projected_month_tariff_cost": {
-        "name": "Projected monthly market-tariff cost"
+        "name": "{profile_name}: projected monthly tariff cost"
       },
       "tariff_cost_coverage": {
-        "name": "Market-tariff cost coverage",
+        "name": "{profile_name}: tariff cost coverage",
         "state": {
           "complete": "Complete for selected components",
           "partial": "Partial",
@@ -210,31 +272,34 @@
         }
       },
       "tariff_cost_covered_days": {
-        "name": "Complete tariff days included in projection"
+        "name": "{profile_name}: complete days included in projection"
       },
       "tariff_cost_uncovered_hours": {
-        "name": "Tariff hours missing this month"
+        "name": "{profile_name}: tariff hours missing this month"
       },
       "month_tariff_energy_cost": {
-        "name": "Market-tariff energy component from complete days"
+        "name": "{profile_name}: energy component from complete days"
       },
       "month_tariff_power_cost": {
-        "name": "Market-tariff power component from complete days"
+        "name": "{profile_name}: power component from complete days"
       },
       "month_tariff_fixed_cost": {
-        "name": "Meter-rental component from complete days"
+        "name": "{profile_name}: meter-rental component from complete days"
       },
       "month_tariff_social_bonus_cost": {
-        "name": "Social-bonus component from complete days"
+        "name": "{profile_name}: social-bonus component from complete days"
       },
       "month_tariff_export_credit": {
-        "name": "Export credit from complete days"
+        "name": "{profile_name}: export credit from complete days"
       },
       "month_tariff_taxes": {
-        "name": "Taxes from complete days"
+        "name": "{profile_name}: taxes from complete days"
       },
       "month_tariff_additional_charges": {
-        "name": "Additional charges from complete days"
+        "name": "{profile_name}: additional charges from complete days"
+      },
+      "profile_additional_charge_cost": {
+        "name": "{profile_name}: {charge_name}"
       },
       "cnmc_estimate_status": {
         "name": "CNMC estimate status",

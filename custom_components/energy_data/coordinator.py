@@ -44,26 +44,21 @@ from .const import (
     OPT_ADDITIONAL_CHARGES,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
-    OPT_ELECTRICITY_TAX_ENTITY,
-    OPT_ENERGY_PRICE_ENTITY,
-    OPT_EXPORT_COMPENSATION_ENTITY,
-    OPT_METER_RENT_ENTITY,
-    OPT_POWER_CHARGE_ENTITY,
-    OPT_SOCIAL_BONUS_ENTITY,
-    OPT_VAT_ENTITY,
     STORE_VERSION,
     SYNC_OVERLAP,
     UPDATE_INTERVAL,
 )
-from .costs.extra_charges import (
-    parse_configured_additional_charges,
-)
+from .costs.extra_charges import parse_configured_additional_charges
 from .costs.history import (
     EnergyCostSummary,
     TariffCostSummary,
     async_get_hourly_entity_values,
     calculate_energy_cost_summary,
     calculate_tariff_cost_summary,
+)
+from .costs.tariff_profiles import (
+    DEFAULT_TARIFF_PROFILE_ID,
+    parse_configured_tariff_profiles,
 )
 from .models import (
     ConsumptionReading,
@@ -96,6 +91,15 @@ async def async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class TariffProfileCost:
+    """Cost result associated with one non-default tariff profile."""
+
+    profile_id: str
+    name: str
+    summary: TariffCostSummary
+
+
+@dataclass(frozen=True, slots=True)
 class EnergyData:
     """Current and historical normalized data for one supply."""
 
@@ -106,7 +110,17 @@ class EnergyData:
     last_synced: datetime
     energy_cost: EnergyCostSummary
     tariff_cost: TariffCostSummary
+    tariff_profile_costs: tuple[TariffProfileCost, ...] = ()
     cnmc_estimate: CNMCBillEstimate | None = None
+
+    def tariff_cost_for_profile(self, profile_id: str) -> TariffCostSummary:
+        """Return the calculated cost summary for a configured profile."""
+        if profile_id == DEFAULT_TARIFF_PROFILE_ID:
+            return self.tariff_cost
+        for profile_cost in self.tariff_profile_costs:
+            if profile_cost.profile_id == profile_id:
+                return profile_cost.summary
+        raise KeyError(f"No calculated tariff profile exists for {profile_id}")
 
     @property
     def latest_consumption(self) -> ConsumptionReading | None:
@@ -179,13 +193,17 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self._store = _entry_store(hass, entry.entry_id)
         self._stored: dict[str, Any] | None = None
         try:
-            self.additional_charges = parse_configured_additional_charges(
-                entry.options.get(OPT_ADDITIONAL_CHARGES)
-            )
+            self.tariff_profiles = parse_configured_tariff_profiles(dict(entry.options))
         except ValueError as err:
-            raise ConfigEntryError(
-                "Saved additional tariff charges are invalid"
-            ) from err
+            try:
+                parse_configured_additional_charges(
+                    entry.options.get(OPT_ADDITIONAL_CHARGES)
+                )
+            except ValueError as charges_err:
+                raise ConfigEntryError(
+                    "Saved additional tariff charges are invalid"
+                ) from charges_err
+            raise ConfigEntryError("Saved tariff profile options are invalid") from err
         self._legacy_power_rates_configured = any(
             entry.options.get(option)
             for option in (
@@ -267,9 +285,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
 
         merged_readings = self._load_consumption()
         merged_maximum = self._load_maximum_demand()
-        energy_cost, tariff_cost = await self._async_cost_summaries(
-            merged_readings, now
-        )
+        (
+            energy_cost,
+            tariff_cost,
+            tariff_profile_costs,
+        ) = await self._async_cost_summaries(merged_readings, now)
         data = EnergyData(
             supply=self.supply,
             contracts=tuple(contracts),
@@ -278,6 +298,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             last_synced=now,
             energy_cost=energy_cost,
             tariff_cost=tariff_cost,
+            tariff_profile_costs=tariff_profile_costs,
             cnmc_estimate=self.data.cnmc_estimate if self.data else None,
         )
         stored = self._serialize(data)
@@ -290,29 +311,28 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self,
         readings: list[ConsumptionReading],
         now: datetime,
-    ) -> tuple[EnergyCostSummary, TariffCostSummary]:
-        """Calculate energy-only and configured-tariff summaries from Recorder."""
-        configured_entities: dict[str, str] = {}
-        for name, option in (
-            ("energy_price", OPT_ENERGY_PRICE_ENTITY),
-            ("power_charge", OPT_POWER_CHARGE_ENTITY),
-            ("meter_rent", OPT_METER_RENT_ENTITY),
-            ("social_bonus", OPT_SOCIAL_BONUS_ENTITY),
-            ("electricity_tax", OPT_ELECTRICITY_TAX_ENTITY),
-            ("vat", OPT_VAT_ENTITY),
-            ("export_compensation", OPT_EXPORT_COMPENSATION_ENTITY),
-        ):
-            entity_id = self.config_entry.options.get(option)
-            if isinstance(entity_id, str) and entity_id:
-                configured_entities[name] = entity_id
-        for charge in self.additional_charges:
-            configured_entities[f"additional_charge:{charge.charge_id}"] = (
-                charge.entity_id
-            )
+    ) -> tuple[
+        EnergyCostSummary,
+        TariffCostSummary,
+        tuple[TariffProfileCost, ...],
+    ]:
+        """Calculate all named tariff summaries from one Recorder query."""
+        entities_by_profile: dict[str, dict[str, str]] = {}
+        all_entity_ids: set[str] = set()
+        for profile in self.tariff_profiles:
+            configured_entities = profile.configured_entities
+            for charge in profile.additional_charges:
+                configured_entities[f"additional_charge:{charge.charge_id}"] = (
+                    charge.entity_id
+                )
+            entities_by_profile[profile.profile_id] = configured_entities
+            all_entity_ids.update(configured_entities.values())
         hourly_values = await async_get_hourly_entity_values(
-            self.hass, set(configured_entities.values()), readings
+            self.hass, all_entity_ids, readings
         )
-        energy_entity_id = configured_entities.get("energy_price")
+        default_profile = self.tariff_profiles[0]
+        default_entities = entities_by_profile[default_profile.profile_id]
+        energy_entity_id = default_entities.get("energy_price")
         energy_cost = calculate_energy_cost_summary(
             readings,
             (
@@ -324,16 +344,31 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             self.timezone,
             configured=energy_entity_id is not None,
         )
-        tariff_cost = calculate_tariff_cost_summary(
-            readings,
-            hourly_values,
-            now.date(),
-            self.timezone,
-            configured_entities=configured_entities,
-            additional_charges=self.additional_charges,
-            legacy_power_rates_configured=self._legacy_power_rates_configured,
-        )
-        return energy_cost, tariff_cost
+        tariff_cost: TariffCostSummary | None = None
+        profile_costs: list[TariffProfileCost] = []
+        for profile in self.tariff_profiles:
+            summary = calculate_tariff_cost_summary(
+                readings,
+                hourly_values,
+                now.date(),
+                self.timezone,
+                configured_entities=entities_by_profile[profile.profile_id],
+                additional_charges=profile.additional_charges,
+                legacy_power_rates_configured=(
+                    self._legacy_power_rates_configured
+                    if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
+                    else False
+                ),
+            )
+            if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID:
+                tariff_cost = summary
+            else:
+                profile_costs.append(
+                    TariffProfileCost(profile.profile_id, profile.name, summary)
+                )
+        if tariff_cost is None:
+            raise ValueError("The default tariff profile is missing")
+        return energy_cost, tariff_cost, tuple(profile_costs)
 
     def _sync_start_date(self, today: date, cursor_key: str) -> date:
         """Choose a resource-specific full-history start or correction overlap."""
@@ -554,9 +589,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         stored = self._serialize_components(
             contracts if contracts is not None else self._load_contracts(),
             self._merge_consumption(self._load_consumption(), consumption or []),
-            self._merge_maximum(
-                self._load_maximum_demand(), maximum_demand or []
-            ),
+            self._merge_maximum(self._load_maximum_demand(), maximum_demand or []),
         )
         if self._stored and "last_synced" in self._stored:
             stored["last_synced"] = self._stored["last_synced"]
@@ -680,7 +713,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         """Replace all imported consumption statistics from the stored history."""
         if self.data is None:
             raise UpdateFailed("No electricity history is loaded")
-        energy_cost, tariff_cost = await self._async_cost_summaries(
+        (
+            energy_cost,
+            tariff_cost,
+            tariff_profile_costs,
+        ) = await self._async_cost_summaries(
             list(self.data.consumption),
             datetime.now(self.timezone),
         )
@@ -688,6 +725,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             self.data,
             energy_cost=energy_cost,
             tariff_cost=tariff_cost,
+            tariff_profile_costs=tariff_profile_costs,
         )
         self.async_set_updated_data(data)
         self._import_consumption_statistics(data, date.min)

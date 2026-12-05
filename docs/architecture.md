@@ -58,7 +58,9 @@ los valores históricos de los sensores seleccionados. No conoce proveedores
 ni realiza llamadas de red. Una tarifa en Energy Data es una colección de
 sensores asignados a sus conceptos (por ejemplo, energía, potencia, impuestos
 y excedentes); el usuario puede configurar varias y obtener un cálculo
-independiente para cada una a lo largo de todo el histórico disponible.
+independiente para cada una. Los perfiles adicionales tienen su propia lista
+de cargos adicionales; el perfil principal conserva las opciones y las
+identidades tarifarias anteriores.
 
 Energy Data consume los valores según la granularidad del concepto: por
 ejemplo, precio de energía por hora y cargos diarios por día. La fuente de
@@ -70,9 +72,10 @@ es obligatorio ni se detecta específicamente.
 **Estado actual:** la base está separada en `api/` y `costs/`, con coordinación
 en `coordinator.py`; no se necesita una reestructuración masiva. La fachada
 pequeña de captura de ARC-06 está implementada, pero Datadis sigue siendo el
-único adaptador real. Las opciones actuales permiten una colección de sensores
-tarifarios y exponen resúmenes del mes en curso. Faltan perfiles múltiples y
-una serie económica histórica completa. Las tareas pendientes están en
+único adaptador real. TAR-06 permite perfiles nombrados, calcula cada uno
+desde una consulta común al histórico de Recorder y expone entidades mensuales
+independientes. Falta calcular y exponer la serie económica completa para todo
+el histórico. Las tareas pendientes están en
 [el roadmap](project/roadmap.md).
 
 ## Componentes y responsabilidades
@@ -88,7 +91,7 @@ una serie económica histórica completa. Las tareas pendientes están en
 | `coordinator.py` | Orquesta actualizaciones, persistencia, estado de cobertura, publicación de estadísticas y ejecución de reproceso/simulación solicitados. |
 | `costs/history.py` | Consulta estadísticas horarias de Recorder y calcula los resúmenes/proyecciones actuales con cobertura explícita. |
 | `costs/calculator.py` | Cálculo horario puro, componentes tarifarios, reglas de impuestos y propagación explícita de entradas faltantes. |
-| `costs/extra_charges.py`, `costs/projection.py` | Validación de cargos configurables y proyección del mes natural. |
+| `costs/extra_charges.py`, `costs/tariff_profiles.py`, `costs/projection.py` | Validación de cargos y perfiles configurables y proyección del mes natural. |
 | `sensor.py`, `button.py` | Adaptan los datos del coordinador a entidades HA; no realizan peticiones HTTP. |
 
 ## Flujos de datos
@@ -109,9 +112,8 @@ flowchart LR
 ```
 
 El flujo representa las fronteras actuales. El backfill desde otros
-proveedores, los perfiles tarifarios múltiples y la exposición de series
-completas de costes son capacidades objetivo aún pendientes, no comportamiento
-ya implementado.
+proveedores y la exposición de series completas de costes siguen pendientes;
+los perfiles tarifarios múltiples ya están implementados.
 
 ### Configuración por suministro
 
@@ -158,13 +160,14 @@ externas de consumo. Las estimadas no se mezclan en la serie medida. Las horas
 locales ambiguas o no resueltas se conservan en la historia local, pero no se
 fuerza su conversión en un instante.
 
-El cálculo actual consulta medias horarias de las entidades seleccionadas en
-Recorder; no usa su estado actual como sustituto histórico. Las reglas de
-costes se mantienen en módulos de dominio sin peticiones de red. Hoy se
-calculan resúmenes/proyecciones del mes actual para una colección de sensores;
-un cero registrado es dato válido, pero un valor requerido ausente deja
-cobertura incompleta. Los perfiles múltiples y la serie económica de todo el
-histórico están pendientes. Véanse [ADR-ECON-01](decisions/ADR-ECON-01-market-tariff-calculation.md),
+El cálculo actual consulta medias horarias de todas las entidades seleccionadas
+en Recorder en una sola operación compartida; no usa su estado actual como
+sustituto histórico. Las reglas de costes se mantienen en módulos de dominio
+sin peticiones de red. Se calculan resúmenes/proyecciones del mes actual para
+cada perfil nombrado y sus cargos; un cero registrado es dato válido, pero un
+valor requerido ausente deja cobertura incompleta. La serie económica por
+período para todo el histórico sigue pendiente. Véanse
+[ADR-ECON-01](decisions/ADR-ECON-01-market-tariff-calculation.md),
 [ADR-DATA-02](decisions/ADR-DATA-02-time-and-data-quality.md) y
 [ADR-PROD-02](decisions/ADR-PROD-02-data-and-economics.md).
 

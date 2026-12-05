@@ -25,6 +25,7 @@ from custom_components.energy_data.const import (
     CONF_USERNAME,
     DOMAIN,
     OPT_ENERGY_PRICE_ENTITY,
+    OPT_TARIFF_PROFILES,
 )
 from custom_components.energy_data.coordinator import EnergyData, EnergyDataCoordinator
 from custom_components.energy_data.costs.history import (
@@ -34,6 +35,7 @@ from custom_components.energy_data.costs.history import (
 from custom_components.energy_data.models import ConsumptionReading, Supply
 
 STATISTIC_ID = "sensor.synthetic_hourly_energy_price"
+MARKET_STATISTIC_ID = "sensor.synthetic_market_hourly_energy_price"
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -65,6 +67,8 @@ async def _write_price_statistics(
     hass: HomeAssistant,
     readings: list[ConsumptionReading],
     mean: float,
+    *,
+    statistic_id: str = STATISTIC_ID,
 ) -> None:
     """Insert or replace synthetic hourly sensor statistics in Recorder."""
 
@@ -73,25 +77,23 @@ async def _write_price_statistics(
             mean_type=StatisticMeanType.ARITHMETIC,
             has_mean=True,
             has_sum=False,
-            name="Synthetic hourly energy price",
+            name=f"Synthetic hourly energy price {statistic_id}",
             source="sensor",
-            statistic_id=STATISTIC_ID,
+            statistic_id=statistic_id,
             unit_class=None,
             unit_of_measurement="EUR/kWh",
         )
         with session_scope(hass=hass) as session:
             statistic_meta = (
                 session.query(StatisticsMeta)
-                .filter_by(statistic_id=STATISTIC_ID)
+                .filter_by(statistic_id=statistic_id)
                 .one_or_none()
             )
             if statistic_meta is None:
                 statistic_meta = StatisticsMeta(**metadata)
                 session.add(statistic_meta)
                 session.flush()
-            session.query(Statistics).filter_by(
-                metadata_id=statistic_meta.id
-            ).delete()
+            session.query(Statistics).filter_by(metadata_id=statistic_meta.id).delete()
             session.add_all(
                 Statistics.from_stats(
                     statistic_meta.id,
@@ -128,7 +130,12 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     ]
     initial_cost = Decimal(len(readings)) * Decimal("0.10")
     updated_cost = Decimal(len(readings)) * Decimal("0.20")
+    initial_market_cost = Decimal(len(readings)) * Decimal("0.30")
+    updated_market_cost = Decimal(len(readings)) * Decimal("0.40")
     await _write_price_statistics(hass, readings, 0.10)
+    await _write_price_statistics(
+        hass, readings, 0.30, statistic_id=MARKET_STATISTIC_ID
+    )
 
     entry = ConfigEntry(
         domain=DOMAIN,
@@ -139,7 +146,16 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
             CONF_DISTRIBUTOR_CODE: "1234",
             CONF_POINT_TYPE: 1,
         },
-        options={OPT_ENERGY_PRICE_ENTITY: STATISTIC_ID},
+        options={
+            OPT_ENERGY_PRICE_ENTITY: STATISTIC_ID,
+            OPT_TARIFF_PROFILES: [
+                {
+                    "id": "market-offer",
+                    "name": "Market offer",
+                    OPT_ENERGY_PRICE_ENTITY: MARKET_STATISTIC_ID,
+                }
+            ],
+        },
         source=SOURCE_USER,
         title="Synthetic supply",
         unique_id="synthetic-supply",
@@ -180,10 +196,21 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     assert coordinator.data is not None
     assert coordinator.data.energy_cost.month_complete_days_eur == initial_cost
     assert coordinator.data.tariff_cost.month_complete_days_eur == initial_cost
+    assert (
+        coordinator.data.tariff_cost_for_profile("market-offer").month_complete_days_eur
+        == initial_market_cost
+    )
 
     await _write_price_statistics(hass, readings, 0.20)
+    await _write_price_statistics(
+        hass, readings, 0.40, statistic_id=MARKET_STATISTIC_ID
+    )
     await coordinator.async_reprocess_statistics()
 
     assert coordinator.data is not None
     assert coordinator.data.energy_cost.month_complete_days_eur == updated_cost
     assert coordinator.data.tariff_cost.month_complete_days_eur == updated_cost
+    assert (
+        coordinator.data.tariff_cost_for_profile("market-offer").month_complete_days_eur
+        == updated_market_cost
+    )

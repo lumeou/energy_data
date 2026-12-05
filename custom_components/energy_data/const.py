@@ -22,6 +22,8 @@ OPT_ADDITIONAL_CHARGES = "additional_charges"
 OPT_ELECTRICITY_TAX_ENTITY = "electricity_tax_entity"
 OPT_VAT_ENTITY = "vat_entity"
 OPT_EXPORT_COMPENSATION_ENTITY = "export_compensation_entity"
+OPT_TARIFF_PROFILE_NAME = "tariff_profile_name"
+OPT_TARIFF_PROFILES = "tariff_profiles"
 OPT_CNMC_ENABLED = "cnmc_enabled"
 OPT_CNMC_POSTAL_CODE = "cnmc_postal_code"
 

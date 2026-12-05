@@ -44,6 +44,14 @@ histórica completa expuesta para graficar.
   potencia, impuestos o compensación de excedentes). El usuario puede
   configurar varias colecciones y obtener cálculos históricos independientes
   y comparables para cada una, incluyendo PVPC y tarifas de mercado libre.
+- PVPC es una modalidad regulada, no una oferta distinta de cada
+  comercializadora de referencia. Lo habitual es un perfil PVPC por suministro
+  y zona; la zona de Ceuta/Melilla tiene una serie horaria distinta de la
+  peninsular/Balear/Canaria en la integración oficial de Home Assistant. Es
+  razonable configurar varias ofertas de mercado libre. TAR-06 mantendrá los
+  perfiles como colecciones genéricas de sensores, sin imponer tipo ni
+  unicidad: un perfil PVPC adicional solo representa un escenario alternativo
+  si sus sensores o supuestos difieren, no otra oferta regulada.
 - Energy Data consume los valores históricos de esos sensores con la
   granularidad apropiada para cada concepto (por ejemplo, precio de energía
   por hora y cargos diarios por día). No define precios, calendarios ni
@@ -78,15 +86,18 @@ histórica completa expuesta para graficar.
 
 - El trabajo se desglosa en
   [ARC-06, TAR-06 e HIST-01](../project/roadmap.md); ARC-06 está completada y
-  TAR-06 e HIST-01 siguen pendientes.
+  TAR-06 está completada; HIST-01 sigue pendiente.
 - El alcance de backfill se limita a todo lo almacenado y al máximo intervalo
   que permita cada proveedor. Para Datadis, la implementación actual usa una
   ventana de dos años observada; la API es privada y esa ventana no constituye
   una garantía oficial.
-- El código actual no satisface todavía los perfiles múltiples ni la salida
-  económica histórica completa. La guía de usuario describe el comportamiento
-  implementado y no debe presentarse como si estas capacidades futuras ya
-  estuvieran disponibles.
+- TAR-06 implementa perfiles nombrados con sensores y cargos independientes,
+  manteniendo el perfil principal compatible con las opciones e identidades
+  tarifarias anteriores. Cada perfil se calcula desde el histórico de Recorder
+  y se expone mediante entidades de resumen mensual. La serie económica
+  completa por período para todo el histórico aún requiere HIST-01.
+- La guía de usuario describe únicamente estas entidades mensuales actuales;
+  no debe presentar como disponible la serie completa pendiente.
 - La configuración selecciona qué sensores forman cada perfil; el histórico
   de cada entidad determina sus valores temporales. La regla de que
   ausencia/cero en el sensor de un cargo adicional significa que no aplica en
@@ -106,5 +117,12 @@ histórica completa expuesta para graficar.
 - Aclaración del usuario: «para energy_data una tarifa es simplemente una
   colección de sensores para cada uno de los conceptos»; Energy Data consume
   sus valores históricos y no administra sus vigencias.
+- Documentación oficial de la [CNMC](https://www.cnmc.es/facil-para-ti/herramientas-utiles/energia):
+  distingue la modalidad regulada PVPC de las ofertas de precio libre; su
+  simulador PVPC corresponde a suministros de hasta 10 kW abastecidos por una
+  comercializadora de referencia.
+- Documentación de la integración oficial de [PVPC en Home Assistant](https://www.home-assistant.io/integrations/pvpc_hourly_pricing/):
+  describe las series 2.0TD y Ceuta/Melilla, y permite configurar una instancia
+  por zona geográfica.
 - Inspección del código: `api/provider.py`, `api/datadis/`, `costs/`,
   `coordinator.py` y `costs/history.py`.

@@ -359,7 +359,7 @@ async def test_future_cursors_skip_provider_requests_after_timezone_change(
         patch.object(
             coordinator,
             "_async_cost_summaries",
-            new=AsyncMock(return_value=(None, None)),
+            new=AsyncMock(return_value=(None, None, ())),
         ),
         patch.object(coordinator, "_import_consumption_statistics"),
     ):

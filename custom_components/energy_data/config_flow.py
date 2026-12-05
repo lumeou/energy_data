@@ -48,6 +48,8 @@ from .const import (
     OPT_METER_RENT_ENTITY,
     OPT_POWER_CHARGE_ENTITY,
     OPT_SOCIAL_BONUS_ENTITY,
+    OPT_TARIFF_PROFILE_NAME,
+    OPT_TARIFF_PROFILES,
     OPT_VAT_ENTITY,
 )
 from .costs.extra_charges import (
@@ -55,6 +57,12 @@ from .costs.extra_charges import (
     ConfiguredAdditionalCharge,
     parse_configured_additional_charges,
     serialize_configured_additional_charges,
+)
+from .costs.tariff_profiles import (
+    DEFAULT_TARIFF_PROFILE_NAME,
+    ConfiguredTariffProfile,
+    parse_configured_tariff_profiles,
+    serialize_configured_tariff_profile,
 )
 
 if TYPE_CHECKING:
@@ -289,22 +297,52 @@ class ConfigFlow(ConfigFlowBase, domain=DOMAIN):
 
 
 class EnergyDataOptionsFlow(OptionsFlowWithReload):
-    """Configure tariff inputs and a repeatable list of additional charges."""
+    """Configure named tariff profiles and their additional charges."""
 
     def __init__(self) -> None:
         """Initialize draft options for the multi-step editor."""
         self._options_draft: dict[str, Any] | None = None
         self._selected_charge_id: str | None = None
+        self._selected_profile_id = "default"
+        self._pending_profile: ConfiguredTariffProfile | None = None
 
     def _draft(self) -> dict[str, Any]:
         if self._options_draft is None:
             self._options_draft = dict(self.config_entry.options)
         return self._options_draft
 
-    def _charges(self) -> tuple[ConfiguredAdditionalCharge, ...]:
-        return parse_configured_additional_charges(
-            self._draft().get(OPT_ADDITIONAL_CHARGES)
+    def _profiles(self) -> tuple[ConfiguredTariffProfile, ...]:
+        return parse_configured_tariff_profiles(self._draft())[1:]
+
+    def _profile(self, profile_id: str) -> ConfiguredTariffProfile | None:
+        if (
+            self._pending_profile is not None
+            and self._pending_profile.profile_id == profile_id
+        ):
+            return self._pending_profile
+        return next(
+            (
+                profile
+                for profile in self._profiles()
+                if profile.profile_id == profile_id
+            ),
+            None,
         )
+
+    def _charges(self) -> tuple[ConfiguredAdditionalCharge, ...]:
+        if self._selected_profile_id == "default":
+            return parse_configured_additional_charges(
+                self._draft().get(OPT_ADDITIONAL_CHARGES)
+            )
+        profile = self._profile(self._selected_profile_id)
+        if profile is None:
+            raise ValueError("Selected tariff profile does not exist")
+        return profile.additional_charges
+
+    def _save_profiles(self, profiles: tuple[ConfiguredTariffProfile, ...]) -> None:
+        self._draft()[OPT_TARIFF_PROFILES] = [
+            serialize_configured_tariff_profile(profile) for profile in profiles
+        ]
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -313,7 +351,13 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
         self._draft()
         return self.async_show_menu(
             step_id="init",
-            menu_options=["tariff", "additional_charges", "finish"],
+            menu_options=[
+                "tariff",
+                "additional_charges",
+                "tariff_profiles",
+                "cnmc",
+                "finish",
+            ],
         )
 
     async def async_step_tariff(
@@ -322,6 +366,7 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
         """Validate and save fixed tariff inputs to the flow draft."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            profile_name = user_input.get(OPT_TARIFF_PROFILE_NAME)
             entity_id = user_input.get(OPT_ENERGY_PRICE_ENTITY)
             error = _validate_energy_price_state(
                 self.hass.states.get(entity_id) if isinstance(entity_id, str) else None
@@ -341,19 +386,17 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                     )
                     if error is not None:
                         break
-            cnmc_enabled = user_input[OPT_CNMC_ENABLED]
-            raw_postal_code = user_input.get(OPT_CNMC_POSTAL_CODE, "")
-            postal_code = (
-                raw_postal_code.strip() if isinstance(raw_postal_code, str) else ""
-            )
-            if error is None:
-                error = _validate_cnmc_postal_code(cnmc_enabled, postal_code)
+            if error is None and profile_name is not None:
+                error = self._validate_profile_name(
+                    profile_name, exclude_profile_id="default"
+                )
             if error is None:
                 options = {
                     **self._draft(),
                     OPT_ENERGY_PRICE_ENTITY: entity_id,
-                    OPT_CNMC_ENABLED: cnmc_enabled,
                 }
+                if profile_name is not None:
+                    options[OPT_TARIFF_PROFILE_NAME] = profile_name.strip()
                 for tariff_entity in TARIFF_ENTITY_UNITS:
                     if tariff_entity == OPT_ENERGY_PRICE_ENTITY:
                         continue
@@ -364,10 +407,6 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                         options.pop(tariff_entity, None)
                 options.pop(LEGACY_OPT_POWER_PRICE_P1_ENTITY, None)
                 options.pop(LEGACY_OPT_POWER_PRICE_P2_ENTITY, None)
-                if cnmc_enabled:
-                    options[OPT_CNMC_POSTAL_CODE] = postal_code
-                else:
-                    options.pop(OPT_CNMC_POSTAL_CODE, None)
                 self._options_draft = options
                 return await self.async_step_init()
             errors["base"] = error
@@ -381,6 +420,12 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
         schema = self.add_suggested_values_to_schema(
             probatio.Schema(
                 {
+                    probatio.Optional(
+                        OPT_TARIFF_PROFILE_NAME,
+                        default=draft.get(
+                            OPT_TARIFF_PROFILE_NAME, DEFAULT_TARIFF_PROFILE_NAME
+                        ),
+                    ): str,
                     probatio.Required(OPT_ENERGY_PRICE_ENTITY): selector(
                         {"entity": {"domain": "sensor"}}
                     ),
@@ -402,11 +447,6 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                     probatio.Optional(OPT_EXPORT_COMPENSATION_ENTITY): selector(
                         {"entity": {"domain": "sensor"}}
                     ),
-                    probatio.Required(
-                        OPT_CNMC_ENABLED,
-                        default=draft.get(OPT_CNMC_ENABLED, False),
-                    ): bool,
-                    probatio.Optional(OPT_CNMC_POSTAL_CODE): str,
                 }
             ),
             draft,
@@ -425,6 +465,329 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                 )
             },
         )
+
+    async def async_step_cnmc(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the separate, explicit CNMC simulation opt-in."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            enabled = user_input.get(OPT_CNMC_ENABLED)
+            if type(enabled) is not bool:
+                errors["base"] = "invalid_cnmc_enabled"
+            else:
+                raw_postal_code = user_input.get(OPT_CNMC_POSTAL_CODE, "")
+                postal_code = (
+                    raw_postal_code.strip() if isinstance(raw_postal_code, str) else ""
+                )
+                error = _validate_cnmc_postal_code(enabled, postal_code)
+                if error is not None:
+                    errors["base"] = error
+                else:
+                    options = dict(self._draft())
+                    options[OPT_CNMC_ENABLED] = enabled
+                    if enabled:
+                        options[OPT_CNMC_POSTAL_CODE] = postal_code
+                    else:
+                        options.pop(OPT_CNMC_POSTAL_CODE, None)
+                    self._options_draft = options
+                    return await self.async_step_init()
+
+        return self._show_cnmc_form(errors)
+
+    def _show_cnmc_form(self, errors: dict[str, str] | None = None) -> ConfigFlowResult:
+        draft = self._draft()
+        schema = self.add_suggested_values_to_schema(
+            probatio.Schema(
+                {
+                    probatio.Required(
+                        OPT_CNMC_ENABLED,
+                        default=draft.get(OPT_CNMC_ENABLED, False),
+                    ): bool,
+                    probatio.Optional(OPT_CNMC_POSTAL_CODE): str,
+                }
+            ),
+            draft,
+        )
+        return self.async_show_form(
+            step_id="cnmc",
+            data_schema=schema,
+            errors=errors or {},
+        )
+
+    async def async_step_tariff_profiles(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show actions for additional named tariff profiles."""
+        menu_options = ["add_tariff_profile"]
+        if self._profiles():
+            menu_options.extend(
+                [
+                    "edit_tariff_profile",
+                    "remove_tariff_profile",
+                    "profile_additional_charges",
+                ]
+            )
+        menu_options.append("back_to_settings")
+        return self.async_show_menu(
+            step_id="tariff_profiles",
+            menu_options=menu_options,
+        )
+
+    async def async_step_add_tariff_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Start a new profile before collecting its sensor inputs."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input.get("name")
+            error = self._validate_profile_name(name)
+            if error is None:
+                assert isinstance(name, str)
+                self._pending_profile = ConfiguredTariffProfile(
+                    profile_id=uuid4().hex,
+                    name=name.strip(),
+                    energy_price_entity=None,
+                    power_charge_entity=None,
+                    meter_rent_entity=None,
+                    social_bonus_entity=None,
+                    electricity_tax_entity=None,
+                    vat_entity=None,
+                    export_compensation_entity=None,
+                    additional_charges=(),
+                )
+                self._selected_profile_id = self._pending_profile.profile_id
+                return self._show_tariff_profile_form(self._pending_profile)
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="add_tariff_profile",
+            data_schema=probatio.Schema({probatio.Required("name"): str}),
+            errors=errors,
+        )
+
+    async def async_step_edit_tariff_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select an additional profile to edit."""
+        profiles = self._profiles()
+        if user_input is not None:
+            profile_id = user_input.get("profile_id")
+            profile = next(
+                (item for item in profiles if item.profile_id == profile_id), None
+            )
+            if profile is None:
+                return self.async_show_form(
+                    step_id="edit_tariff_profile",
+                    data_schema=self._profile_selection_schema(profiles),
+                    errors={"base": "invalid_tariff_profile"},
+                )
+            self._selected_profile_id = profile.profile_id
+            return self._show_tariff_profile_form(profile)
+        return self.async_show_form(
+            step_id="edit_tariff_profile",
+            data_schema=self._profile_selection_schema(profiles),
+        )
+
+    async def async_step_edit_tariff_profile_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate profile inputs while preserving its stable identifier."""
+        profile = self._profile(self._selected_profile_id)
+        if profile is None:
+            self._pending_profile = None
+            self._selected_profile_id = "default"
+            return await self.async_step_tariff_profiles()
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input.get("name")
+            error = self._validate_profile_name(
+                name, exclude_profile_id=profile.profile_id
+            )
+            if error is None:
+                error = self._validate_profile_sensor_input(user_input)
+            if error is None:
+                assert isinstance(name, str)
+                updated = replace(
+                    profile,
+                    name=name.strip(),
+                    energy_price_entity=user_input[OPT_ENERGY_PRICE_ENTITY],
+                    power_charge_entity=user_input.get(OPT_POWER_CHARGE_ENTITY),
+                    meter_rent_entity=user_input.get(OPT_METER_RENT_ENTITY),
+                    social_bonus_entity=user_input.get(OPT_SOCIAL_BONUS_ENTITY),
+                    electricity_tax_entity=user_input.get(OPT_ELECTRICITY_TAX_ENTITY),
+                    vat_entity=user_input.get(OPT_VAT_ENTITY),
+                    export_compensation_entity=user_input.get(
+                        OPT_EXPORT_COMPENSATION_ENTITY
+                    ),
+                )
+                profiles = self._profiles()
+                if self._pending_profile is not None:
+                    profiles = (*profiles, updated)
+                else:
+                    profiles = tuple(
+                        updated if item.profile_id == profile.profile_id else item
+                        for item in profiles
+                    )
+                self._save_profiles(profiles)
+                self._pending_profile = None
+                self._selected_profile_id = "default"
+                return await self.async_step_tariff_profiles()
+            errors["base"] = error
+        return self._show_tariff_profile_form(profile, errors=errors)
+
+    async def async_step_remove_tariff_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Remove one non-default profile and its associated options."""
+        profiles = self._profiles()
+        if user_input is not None:
+            profile_id = user_input.get("profile_id")
+            if not isinstance(profile_id, str) or not any(
+                item.profile_id == profile_id for item in profiles
+            ):
+                return self.async_show_form(
+                    step_id="remove_tariff_profile",
+                    data_schema=self._profile_selection_schema(profiles),
+                    errors={"base": "invalid_tariff_profile"},
+                )
+            self._save_profiles(
+                tuple(item for item in profiles if item.profile_id != profile_id)
+            )
+            self._selected_profile_id = "default"
+            return await self.async_step_tariff_profiles()
+        return self.async_show_form(
+            step_id="remove_tariff_profile",
+            data_schema=self._profile_selection_schema(profiles),
+        )
+
+    async def async_step_profile_additional_charges(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select which additional profile's charges to manage."""
+        profiles = self._profiles()
+        if user_input is not None:
+            profile_id = user_input.get("profile_id")
+            if not isinstance(profile_id, str) or not any(
+                item.profile_id == profile_id for item in profiles
+            ):
+                return self.async_show_form(
+                    step_id="profile_additional_charges",
+                    data_schema=self._profile_selection_schema(profiles),
+                    errors={"base": "invalid_tariff_profile"},
+                )
+            self._selected_profile_id = profile_id
+            return await self.async_step_additional_charges()
+        return self.async_show_form(
+            step_id="profile_additional_charges",
+            data_schema=self._profile_selection_schema(profiles),
+        )
+
+    def _profile_selection_schema(
+        self, profiles: tuple[ConfiguredTariffProfile, ...]
+    ) -> probatio.Schema:
+        return probatio.Schema(
+            {
+                probatio.Required("profile_id"): selector(
+                    {
+                        "select": {
+                            "options": [
+                                {"label": profile.name, "value": profile.profile_id}
+                                for profile in profiles
+                            ],
+                            "mode": "dropdown",
+                        }
+                    }
+                )
+            }
+        )
+
+    def _show_tariff_profile_form(
+        self,
+        profile: ConfiguredTariffProfile,
+        *,
+        errors: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
+        values = {
+            "name": profile.name,
+            OPT_ENERGY_PRICE_ENTITY: profile.energy_price_entity,
+            OPT_POWER_CHARGE_ENTITY: profile.power_charge_entity,
+            OPT_METER_RENT_ENTITY: profile.meter_rent_entity,
+            OPT_SOCIAL_BONUS_ENTITY: profile.social_bonus_entity,
+            OPT_ELECTRICITY_TAX_ENTITY: profile.electricity_tax_entity,
+            OPT_VAT_ENTITY: profile.vat_entity,
+            OPT_EXPORT_COMPENSATION_ENTITY: profile.export_compensation_entity,
+        }
+        schema = self.add_suggested_values_to_schema(
+            probatio.Schema(
+                {
+                    probatio.Required("name"): str,
+                    probatio.Required(OPT_ENERGY_PRICE_ENTITY): selector(
+                        {"entity": {"domain": "sensor"}}
+                    ),
+                    **{
+                        probatio.Optional(option): selector(
+                            {"entity": {"domain": "sensor"}}
+                        )
+                        for option in TARIFF_ENTITY_UNITS
+                        if option != OPT_ENERGY_PRICE_ENTITY
+                    },
+                }
+            ),
+            values,
+        )
+        return self.async_show_form(
+            step_id="edit_tariff_profile_details",
+            data_schema=schema,
+            errors=errors or {},
+        )
+
+    def _validate_profile_name(
+        self, name: Any, *, exclude_profile_id: str | None = None
+    ) -> str | None:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 64:
+            return "invalid_tariff_profile_name"
+        normalized_name = name.strip().casefold()
+        default_name = self._draft().get(
+            OPT_TARIFF_PROFILE_NAME, DEFAULT_TARIFF_PROFILE_NAME
+        )
+        if (
+            exclude_profile_id != "default"
+            and isinstance(default_name, str)
+            and normalized_name == default_name.strip().casefold()
+        ):
+            return "duplicate_tariff_profile_name"
+        if any(
+            profile.profile_id != exclude_profile_id
+            and normalized_name == profile.name.casefold()
+            for profile in self._profiles()
+        ):
+            return "duplicate_tariff_profile_name"
+        return None
+
+    def _validate_profile_sensor_input(self, user_input: dict[str, Any]) -> str | None:
+        energy_entity = user_input.get(OPT_ENERGY_PRICE_ENTITY)
+        error = _validate_energy_price_state(
+            self.hass.states.get(energy_entity)
+            if isinstance(energy_entity, str)
+            else None
+        )
+        if error is not None:
+            return error
+        for option, accepted_units in TARIFF_ENTITY_UNITS.items():
+            if option == OPT_ENERGY_PRICE_ENTITY:
+                continue
+            entity_id = user_input.get(option)
+            if entity_id is None or entity_id == "":
+                continue
+            if not isinstance(entity_id, str):
+                return "invalid_entity"
+            error = _validate_tariff_sensor_state(
+                self.hass.states.get(entity_id), accepted_units
+            )
+            if error is not None:
+                return error
+        return None
 
     async def async_step_additional_charges(
         self, user_input: dict[str, Any] | None = None
@@ -551,6 +914,9 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Return to the options menu without saving the draft."""
+        if self._selected_profile_id != "default":
+            self._selected_profile_id = "default"
+            return await self.async_step_tariff_profiles()
         return await self.async_step_init()
 
     async def async_step_finish(
@@ -654,17 +1020,27 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
         if type(user_input.get("electricity_taxable")) is not bool:
             return "invalid_extra_charge_taxability"
         accepted_units = (
-            ENERGY_PRICE_UNITS
-            if basis is ChargeBasis.PER_KWH
-            else DAILY_CHARGE_UNITS
+            ENERGY_PRICE_UNITS if basis is ChargeBasis.PER_KWH else DAILY_CHARGE_UNITS
         )
         return _validate_tariff_sensor_state(
             self.hass.states.get(entity_id), accepted_units
         )
 
-    def _save_charges(
-        self, charges: tuple[ConfiguredAdditionalCharge, ...]
-    ) -> None:
-        self._draft()[OPT_ADDITIONAL_CHARGES] = (
-            serialize_configured_additional_charges(charges) if charges else []
+    def _save_charges(self, charges: tuple[ConfiguredAdditionalCharge, ...]) -> None:
+        if self._selected_profile_id == "default":
+            self._draft()[OPT_ADDITIONAL_CHARGES] = (
+                serialize_configured_additional_charges(charges) if charges else []
+            )
+            return
+
+        profile = self._profile(self._selected_profile_id)
+        if profile is None:
+            raise ValueError("Selected tariff profile does not exist")
+        self._save_profiles(
+            tuple(
+                replace(item, additional_charges=charges)
+                if item.profile_id == profile.profile_id
+                else item
+                for item in self._profiles()
+            )
         )

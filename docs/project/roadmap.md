@@ -38,16 +38,15 @@ reanudar las validaciones live bloqueadas.
 
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
-| 1 | TAR-06 | Pendiente | Permitir varias tarifas nombradas, cada una como colección de sensores genéricos por concepto, y calcular su estimación por separado consumiendo el histórico horario/diario que exponen esas entidades. Depende de ARC-06; no implementar un calendario de precios propio. |
-| 2 | HIST-01 | Pendiente | Calcular y exponer importes y métricas por período para todo el histórico local y para cada perfil configurado, con cobertura explícita y resultados aptos para gráficas/tablas; depende de TAR-06. |
-| 3 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
-| 4 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
+| 1 | HIST-01 | Pendiente | Calcular y exponer importes y métricas por período para todo el histórico local y para cada perfil configurado, con cobertura explícita y resultados aptos para gráficas/tablas; depende de TAR-06. |
+| 2 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
+| 3 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
 
 La cola contiene la ruta local prioritaria y los gates externos, no un
 historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
 en las tablas siguientes; no iniciar validaciones live mientras siga vigente
 el bloqueo indicado en GATE-DATADIS. La siguiente tarea local elegible es
-TAR-06; ARC-06 ya está completada.
+HIST-01; ARC-06 y TAR-06 ya están completadas.
 
 ## Revisión de Home Assistant Integration Quality Scale
 
@@ -197,7 +196,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | TAR-03 | Hecho | Reprocesar estadísticas a partir de lecturas locales y cambios de precios sin llamar al proveedor; verificado con Recorder temporal y datos sintéticos. |
 | TAR-04 | Hecho | La comparación con el ejemplo de factura compartido identificó una diferencia de un céntimo por redondeo de líneas. DEC-01 acepta conservar precisión interna y no imitar líneas que el modelo no representa ([ADR-ECON-03](../decisions/ADR-ECON-03-invoice-rounding.md)); no se conservan importes ni lecturas del ejemplo. |
 | TAR-05 | Pendiente | Verificar sensores concretos de precio de excedentes y de tarifa seleccionados por usuarios; no inferir compatibilidad por nombre o integración de origen. |
-| TAR-06 | Pendiente | Permitir varias tarifas nombradas, cada una como colección de sensores genéricos por concepto; calcular cada una de forma independiente desde su histórico temporal y exponerlas para comparar. Incluye PVPC y tarifas libres configuradas por el usuario; no requiere `energy_periods`. Depende de ARC-06. |
+| TAR-06 | Hecho | Añadir/editar/eliminar perfiles nombrados como colecciones de sensores genéricos; validar entradas y cargos por perfil, calcular cada uno con una consulta horaria compartida a Recorder y exponer sensores mensuales separados. El perfil principal conserva las identidades existentes y las opciones antiguas se interpretan como ese perfil. Uso típico: un perfil PVPC por suministro/zona y varias ofertas libres; perfiles PVPC adicionales solo son escenarios alternativos. No imponer tipo/unicidad ni implementar un calendario propio. Depende de ARC-06. |
 | TAR-07 | Hecho | Los valores de una colección se consultan desde el histórico de las entidades seleccionadas; un cero registrado es dato válido y ausencia/cero en el sensor de un cargo adicional significa que no aplica ([ADR-ECON-02](../decisions/ADR-ECON-02-additional-charge-applicability.md)). La configuración actual de la colección se usa al reprocesar su histórico. |
 | TAR-08 | Aplazado | No implementar un calendario de tarifas ni vigencias dentro de Energy Data; la entidad seleccionada proporciona el valor y su evolución histórica/futura. |
 

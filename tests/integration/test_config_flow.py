@@ -36,6 +36,7 @@ from custom_components.energy_data.const import (
     OPT_METER_RENT_ENTITY,
     OPT_POWER_CHARGE_ENTITY,
     OPT_SOCIAL_BONUS_ENTITY,
+    OPT_TARIFF_PROFILES,
     OPT_VAT_ENTITY,
 )
 from custom_components.energy_data.models import Supply
@@ -261,9 +262,7 @@ async def test_user_flow_catches_duplicate_added_after_supply_discovery(
     assert result["step_id"] == "supply"
 
     await _create_entry(hass)
-    result = await hass.config_entries.flow.async_configure(
-        flow_id, {CONF_CUPS: CUPS}
-    )
+    result = await hass.config_entries.flow.async_configure(flow_id, {CONF_CUPS: CUPS})
 
     assert result["type"] == "abort"
     assert result["reason"] == "already_configured"
@@ -272,7 +271,7 @@ async def test_user_flow_catches_duplicate_added_after_supply_discovery(
 async def test_options_flow_requires_postal_code_for_explicit_cnmc_opt_in(
     hass: HomeAssistant, mocked_provider
 ) -> None:
-    """CNMC options validate the selected price sensor and postal code."""
+    """CNMC has its own opt-in flow and validates postal code before saving."""
     await _create_entry(hass)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     hass.states.async_set(
@@ -288,19 +287,21 @@ async def test_options_flow_requires_postal_code_for_explicit_cnmc_opt_in(
         result["flow_id"],
         {
             OPT_ENERGY_PRICE_ENTITY: "sensor.test_hourly_price",
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "12A",
         },
     )
-    assert result["type"] == "form"
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "cnmc"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {OPT_CNMC_ENABLED: True, OPT_CNMC_POSTAL_CODE: "12A"},
+    )
+    assert result["step_id"] == "cnmc"
     assert result["errors"] == {"base": "invalid_postal_code"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {
-            OPT_ENERGY_PRICE_ENTITY: "sensor.test_hourly_price",
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "28013",
-        },
+        {OPT_CNMC_ENABLED: True, OPT_CNMC_POSTAL_CODE: "28013"},
     )
     assert result["step_id"] == "init"
     result = await hass.config_entries.options.async_configure(
@@ -359,7 +360,6 @@ async def test_options_flow_rejects_invalid_energy_price_and_recovers(
     )
     tariff_input = {
         OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
-        OPT_CNMC_ENABLED: False,
     }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], tariff_input
@@ -406,7 +406,6 @@ async def test_options_flow_rejects_invalid_optional_sensor_and_recovers(
     tariff_input = {
         OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
         OPT_POWER_CHARGE_ENTITY: "sensor.power_charge",
-        OPT_CNMC_ENABLED: False,
     }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], tariff_input
@@ -446,7 +445,6 @@ async def test_options_flow_recovers_from_numeric_conversion_overflow(
     )
     tariff_input = {
         OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
-        OPT_CNMC_ENABLED: False,
     }
 
     with patch.object(
@@ -490,7 +488,6 @@ async def test_options_flow_requires_energy_price_before_finish_and_recovers(
         result["flow_id"],
         {
             OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
-            OPT_CNMC_ENABLED: False,
         },
     )
     result = await hass.config_entries.options.async_configure(
@@ -535,7 +532,6 @@ async def test_options_flow_saves_tariff_inputs_with_aggregate_power_charge(
             OPT_ELECTRICITY_TAX_ENTITY: f"sensor.{OPT_ELECTRICITY_TAX_ENTITY}",
             OPT_VAT_ENTITY: f"sensor.{OPT_VAT_ENTITY}",
             OPT_EXPORT_COMPENSATION_ENTITY: f"sensor.{OPT_EXPORT_COMPENSATION_ENTITY}",
-            OPT_CNMC_ENABLED: False,
         },
     )
 
@@ -547,9 +543,7 @@ async def test_options_flow_saves_tariff_inputs_with_aggregate_power_charge(
     assert entry.options[OPT_POWER_CHARGE_ENTITY] == (
         f"sensor.{OPT_POWER_CHARGE_ENTITY}"
     )
-    assert entry.options[OPT_METER_RENT_ENTITY] == (
-        f"sensor.{OPT_METER_RENT_ENTITY}"
-    )
+    assert entry.options[OPT_METER_RENT_ENTITY] == (f"sensor.{OPT_METER_RENT_ENTITY}")
     assert entry.options[OPT_SOCIAL_BONUS_ENTITY] == (
         f"sensor.{OPT_SOCIAL_BONUS_ENTITY}"
     )
@@ -594,7 +588,6 @@ async def test_options_flow_removes_legacy_period_power_options(
         {
             OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
             OPT_POWER_CHARGE_ENTITY: "sensor.total_power",
-            OPT_CNMC_ENABLED: False,
         },
     )
 
@@ -637,7 +630,6 @@ async def test_options_flow_adds_edits_and_removes_additional_charges(
         result["flow_id"],
         {
             OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
-            OPT_CNMC_ENABLED: False,
         },
     )
     result = await hass.config_entries.options.async_configure(
@@ -781,7 +773,6 @@ async def test_additional_charge_name_errors_recover_without_losing_draft(
         result["flow_id"],
         {
             OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
-            OPT_CNMC_ENABLED: False,
         },
     )
     result = await hass.config_entries.options.async_configure(
@@ -904,18 +895,12 @@ async def test_extra_charge_edit_and_remove_reject_unknown_ids() -> None:
     with patch.object(flow, "async_show_form", return_value=form_result) as show_form:
         result = await flow.async_step_edit_extra_charge({"charge_id": "unknown"})
     assert result == form_result
-    assert show_form.call_args.kwargs["errors"] == {
-        "base": "invalid_extra_charge"
-    }
+    assert show_form.call_args.kwargs["errors"] == {"base": "invalid_extra_charge"}
 
     with patch.object(flow, "async_show_form", return_value=form_result) as show_form:
-        result = await flow.async_step_remove_extra_charge(
-            {"charge_id": "unknown"}
-        )
+        result = await flow.async_step_remove_extra_charge({"charge_id": "unknown"})
     assert result == form_result
-    assert show_form.call_args.kwargs["errors"] == {
-        "base": "invalid_extra_charge"
-    }
+    assert show_form.call_args.kwargs["errors"] == {"base": "invalid_extra_charge"}
 
 
 async def test_tariff_step_rejects_non_string_optional_entity_id(
@@ -936,7 +921,6 @@ async def test_tariff_step_rejects_non_string_optional_entity_id(
             {
                 OPT_ENERGY_PRICE_ENTITY: "sensor.energy_price",
                 OPT_POWER_CHARGE_ENTITY: 123,
-                OPT_CNMC_ENABLED: False,
             }
         )
 
@@ -967,3 +951,182 @@ async def test_edit_details_shows_form_before_submission() -> None:
         result = await flow.async_step_edit_extra_charge_details()
 
     assert result == form_result
+
+
+async def test_options_flow_adds_edits_and_removes_named_tariff_profiles(
+    hass: HomeAssistant, mocked_provider
+) -> None:
+    """Named profiles have validated sensors and retain their IDs when edited."""
+    await _create_entry(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    for entity_id in ("sensor.default_price", "sensor.updated_market_price"):
+        hass.states.async_set(
+            entity_id,
+            "0.12",
+            {"unit_of_measurement": "€/kWh", "state_class": "measurement"},
+        )
+    hass.states.async_set(
+        "sensor.market_price",
+        "0.12",
+        {"unit_of_measurement": "W", "state_class": "measurement"},
+    )
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "tariff"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            OPT_ENERGY_PRICE_ENTITY: "sensor.default_price",
+        },
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "tariff_profiles"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "add_tariff_profile"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"name": "Market offer"}
+    )
+    assert result["step_id"] == "edit_tariff_profile_details"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "name": "Market offer",
+            OPT_ENERGY_PRICE_ENTITY: "sensor.market_price",
+        },
+    )
+    assert result["step_id"] == "edit_tariff_profile_details"
+    assert result["errors"] == {"base": "invalid_unit"}
+    hass.states.async_set(
+        "sensor.market_price",
+        "0.12",
+        {"unit_of_measurement": "€/kWh", "state_class": "measurement"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "name": "Market offer",
+            OPT_ENERGY_PRICE_ENTITY: "sensor.market_price",
+        },
+    )
+    assert result["step_id"] == "tariff_profiles"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "back_to_settings"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "finish"}
+    )
+    assert result["type"] == "create_entry"
+
+    profile = entry.options[OPT_TARIFF_PROFILES][0]
+    profile_id = profile["id"]
+    assert profile["name"] == "Market offer"
+    assert profile[OPT_ENERGY_PRICE_ENTITY] == "sensor.market_price"
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "tariff_profiles"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "edit_tariff_profile"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"profile_id": profile_id}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "name": "Updated market offer",
+            OPT_ENERGY_PRICE_ENTITY: "sensor.updated_market_price",
+        },
+    )
+    assert result["step_id"] == "tariff_profiles"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "remove_tariff_profile"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"profile_id": profile_id}
+    )
+    assert result["step_id"] == "tariff_profiles"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "back_to_settings"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "finish"}
+    )
+
+    assert result["type"] == "create_entry"
+    assert entry.options[OPT_TARIFF_PROFILES] == []
+
+
+async def test_options_flow_keeps_profile_additional_charges_separate(
+    hass: HomeAssistant, mocked_provider
+) -> None:
+    """Managing a profile's charges does not change the default profile."""
+    await _create_entry(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            OPT_ENERGY_PRICE_ENTITY: "sensor.default_price",
+            OPT_TARIFF_PROFILES: [
+                {
+                    "id": "market-offer",
+                    "name": "Market offer",
+                    OPT_ENERGY_PRICE_ENTITY: "sensor.market_price",
+                }
+            ],
+        },
+    )
+    for entity_id, unit in (
+        ("sensor.default_price", "€/kWh"),
+        ("sensor.market_price", "€/kWh"),
+        ("sensor.service_fee", "€/day"),
+    ):
+        hass.states.async_set(
+            entity_id,
+            "0.12",
+            {"unit_of_measurement": unit, "state_class": "measurement"},
+        )
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "tariff_profiles"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "profile_additional_charges"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"profile_id": "market-offer"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "add_extra_charge"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "name": "Service fee",
+            "entity_id": "sensor.service_fee",
+            "basis": "per_day",
+            "electricity_taxable": False,
+        },
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "back_to_settings"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "back_to_settings"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "finish"}
+    )
+
+    assert result["type"] == "create_entry"
+    assert entry.options.get(OPT_ADDITIONAL_CHARGES, []) == []
+    assert (
+        entry.options[OPT_TARIFF_PROFILES][0][OPT_ADDITIONAL_CHARGES][0]["name"]
+        == "Service fee"
+    )

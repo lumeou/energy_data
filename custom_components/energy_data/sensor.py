@@ -17,6 +17,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import EnergyDataCoordinator
+from .costs.tariff_profiles import (
+    DEFAULT_TARIFF_PROFILE_ID,
+    ConfiguredTariffProfile,
+)
 
 if TYPE_CHECKING:
     from datetime import date, datetime
@@ -297,6 +301,15 @@ SENSORS: tuple[EnergyDataSensorDescription, ...] = (
     ),
 )
 
+TARIFF_SENSORS = tuple(
+    description
+    for description in SENSORS
+    if description.value_key.startswith(
+        ("latest_tariff", "month_tariff", "projected_month_tariff", "tariff_cost")
+    )
+)
+TARIFF_SENSOR_KEYS = {description.key for description in TARIFF_SENSORS}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -306,27 +319,60 @@ async def async_setup_entry(
     """Set up coordinator-backed sensors."""
     coordinator = entry.runtime_data
     charge_prefix = f"{coordinator.supply_id}_additional_charge_"
+    profile_prefix = f"{coordinator.supply_id}_tariff_profile_"
+    default_profile = coordinator.tariff_profiles[0]
     charge_unique_ids = {
         f"{charge_prefix}{charge.charge_id}"
-        for charge in coordinator.additional_charges
+        for charge in default_profile.additional_charges
     }
+    profile_unique_ids = {
+        f"{profile_prefix}{profile.profile_id}_{description.key}"
+        for profile in coordinator.tariff_profiles[1:]
+        for description in TARIFF_SENSORS
+    }
+    profile_unique_ids.update(
+        f"{profile_prefix}{profile.profile_id}_additional_charge_{charge.charge_id}"
+        for profile in coordinator.tariff_profiles[1:]
+        for charge in profile.additional_charges
+    )
     entity_registry = er.async_get(hass)
     for registry_entry in er.async_entries_for_config_entry(
         entity_registry, entry.entry_id
     ):
-        if (
+        is_removed_charge = (
             registry_entry.unique_id.startswith(charge_prefix)
             and registry_entry.unique_id not in charge_unique_ids
-        ):
+        )
+        is_removed_profile_entity = (
+            registry_entry.unique_id.startswith(profile_prefix)
+            and registry_entry.unique_id not in profile_unique_ids
+        )
+        if is_removed_charge or is_removed_profile_entity:
             entity_registry.async_remove(registry_entry.entity_id)
     entities: list[SensorEntity] = [
-        EnergyDataSensor(coordinator, description) for description in SENSORS
+        EnergyDataSensor(coordinator, description)
+        for description in SENSORS
+        if description.key not in TARIFF_SENSOR_KEYS
     ]
+    entities.extend(
+        EnergyDataSensor(coordinator, description, profile=default_profile)
+        for description in TARIFF_SENSORS
+    )
+    for profile in coordinator.tariff_profiles[1:]:
+        entities.extend(
+            EnergyDataSensor(coordinator, description, profile=profile)
+            for description in TARIFF_SENSORS
+        )
     entities.extend(ContractPowerSensor(coordinator, index) for index in range(3))
     entities.extend(
-        AdditionalChargeCostSensor(coordinator, charge)
-        for charge in coordinator.additional_charges
+        AdditionalChargeCostSensor(coordinator, charge, profile=default_profile)
+        for charge in default_profile.additional_charges
     )
+    for profile in coordinator.tariff_profiles[1:]:
+        entities.extend(
+            AdditionalChargeCostSensor(coordinator, charge, profile=profile)
+            for charge in profile.additional_charges
+        )
     async_add_entities(entities)
 
 
@@ -340,11 +386,28 @@ class EnergyDataSensor(CoordinatorEntity[EnergyDataCoordinator], SensorEntity):
         self,
         coordinator: EnergyDataCoordinator,
         description: EnergyDataSensorDescription,
+        *,
+        profile: ConfiguredTariffProfile | None = None,
     ) -> None:
         """Initialize a supply sensor with a stable CUPS-derived identity."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.supply_id}_{description.key}"
+        self._tariff_profile_id = (
+            profile.profile_id if profile is not None else DEFAULT_TARIFF_PROFILE_ID
+        )
+        if description.key in TARIFF_SENSOR_KEYS and profile is not None:
+            if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID:
+                self._attr_unique_id = f"{coordinator.supply_id}_{description.key}"
+            else:
+                self._attr_unique_id = (
+                    f"{coordinator.supply_id}_tariff_profile_"
+                    f"{profile.profile_id}_{description.key}"
+                )
+            self._attr_translation_placeholders = {
+                "profile_name": profile.name,
+            }
+        else:
+            self._attr_unique_id = f"{coordinator.supply_id}_{description.key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.supply_id)},
             name=coordinator.config_entry.title,
@@ -409,40 +472,66 @@ class EnergyDataSensor(CoordinatorEntity[EnergyDataCoordinator], SensorEntity):
             case "energy_cost_cutoff":
                 return data.energy_cost.cutoff_date
             case "latest_tariff_cost":
-                value = data.tariff_cost.latest_hour_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).latest_hour_eur
                 return float(value) if value is not None else None
             case "month_tariff_cost":
-                value = data.tariff_cost.month_complete_days_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_complete_days_eur
                 return float(value) if value is not None else None
             case "projected_month_tariff_cost":
-                value = data.tariff_cost.projected_month_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).projected_month_eur
                 return float(value) if value is not None else None
             case "tariff_cost_coverage":
-                return data.tariff_cost.coverage_state
+                return data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).coverage_state
             case "tariff_cost_covered_days":
-                return data.tariff_cost.covered_days
+                return data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).covered_days
             case "tariff_cost_uncovered_hours":
-                return data.tariff_cost.uncovered_hours
+                return data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).uncovered_hours
             case "month_tariff_energy_cost":
-                value = data.tariff_cost.month_energy_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_energy_eur
                 return float(value) if value is not None else None
             case "month_tariff_power_cost":
-                value = data.tariff_cost.month_power_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_power_eur
                 return float(value) if value is not None else None
             case "month_tariff_fixed_cost":
-                value = data.tariff_cost.month_fixed_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_fixed_eur
                 return float(value) if value is not None else None
             case "month_tariff_social_bonus_cost":
-                value = data.tariff_cost.month_social_bonus_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_social_bonus_eur
                 return float(value) if value is not None else None
             case "month_tariff_export_credit":
-                value = data.tariff_cost.month_export_credit_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_export_credit_eur
                 return float(value) if value is not None else None
             case "month_tariff_taxes":
-                value = data.tariff_cost.month_taxes_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_taxes_eur
                 return float(value) if value is not None else None
             case "month_tariff_additional_charges":
-                value = data.tariff_cost.month_additional_charges_eur
+                value = data.tariff_cost_for_profile(
+                    self._tariff_profile_id
+                ).month_additional_charges_eur
                 return float(value) if value is not None else None
             case "cnmc_estimate_status":
                 if not self.coordinator.cnmc_enabled:
@@ -496,14 +585,28 @@ class AdditionalChargeCostSensor(
         self,
         coordinator: EnergyDataCoordinator,
         charge: ConfiguredAdditionalCharge,
+        *,
+        profile: ConfiguredTariffProfile,
     ) -> None:
         """Initialize a stable entity for a configured charge ID."""
         super().__init__(coordinator)
         self._charge_id = charge.charge_id
-        self._attr_name = charge.name
-        self._attr_unique_id = (
-            f"{coordinator.supply_id}_additional_charge_{charge.charge_id}"
-        )
+        self._profile_id = profile.profile_id
+        if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID:
+            self._attr_name = charge.name
+            self._attr_unique_id = (
+                f"{coordinator.supply_id}_additional_charge_{charge.charge_id}"
+            )
+        else:
+            self._attr_translation_key = "profile_additional_charge_cost"
+            self._attr_translation_placeholders = {
+                "profile_name": profile.name,
+                "charge_name": charge.name,
+            }
+            self._attr_unique_id = (
+                f"{coordinator.supply_id}_tariff_profile_{profile.profile_id}_"
+                f"additional_charge_{charge.charge_id}"
+            )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.supply_id)},
             name=coordinator.config_entry.title,
@@ -515,7 +618,9 @@ class AdditionalChargeCostSensor(
     def native_value(self) -> float | None:
         """Return the charge total from fully covered days."""
         amount = dict(
-            self.coordinator.data.tariff_cost.additional_charge_costs
+            self.coordinator.data.tariff_cost_for_profile(
+                self._profile_id
+            ).additional_charge_costs
         ).get(self._charge_id)
         return float(amount) if amount is not None else None
 

@@ -35,16 +35,24 @@ reinicia Home Assistant.
    ni datos de prueba.
 2. Selecciona uno de los suministros devueltos por Datadis. Cada entrada
    representa un CUPS; crea una entrada separada para cada suministro.
-3. Abre **Configurar** en la entrada para elegir entradas tarifarias opcionales
-   y, de forma independiente, si habilitas la estimación CNMC.
+3. Abre **Configurar** en la entrada para editar el perfil tarifario principal,
+   añadir perfiles independientes y, por separado, decidir si habilitas la
+   estimación CNMC.
 
 La integración actualiza los datos del proveedor diariamente. Datadis puede
 publicar las lecturas con retraso y la disponibilidad puede variar según la
 distribuidora. Los valores ausentes no se interpretan como cero.
 
-## Configurar las entradas de tarifa
+## Configurar perfiles de tarifa
 
-Selecciona entidades sensor de Home Assistant con histórico horario en
+Cada perfil es una colección nombrada de sensores de Home Assistant que se
+calcula de forma independiente. El perfil principal conserva las opciones
+existentes; desde **Gestionar perfiles de tarifa** puedes añadir, editar o
+eliminar otros perfiles. Cada uno requiere su propio sensor de precio horario
+y puede representar PVPC, una oferta de mercado libre u otro escenario. La
+integración no asigna tipos ni limita cuántos perfiles se crean.
+
+Para cada perfil, selecciona entidades sensor con histórico horario en
 Recorder. Se valida su disponibilidad, valor numérico, clase `measurement` y
 unidad esperada. Para cada lectura se usa el histórico de la hora
 correspondiente; el estado actual del sensor no se aplica retroactivamente.
@@ -58,8 +66,9 @@ correspondiente; el estado actual del sensor no se aplica retroactivamente.
 | Impuesto eléctrico e IVA | `%` | Tipos impositivos opcionales. |
 | Compensación de excedentes | `€/kWh` | Precio opcional para la energía exportada. |
 
-Puedes configurar cualquier cantidad de cargos adicionales. Asigna un nombre
-único, selecciona un sensor histórico y elige una base:
+Cada perfil puede tener cualquier cantidad de cargos adicionales propios.
+Asigna un nombre único dentro del perfil, selecciona un sensor histórico y
+elige una base:
 
 - **Por kWh:** la tarifa horaria del sensor se multiplica por el consumo de
   esa hora.
@@ -96,8 +105,11 @@ Energy Data acepta sensores genéricos compatibles; no requiere ni detecta
 ## Entidades y estadísticas
 
 La integración crea sensores para consumo, excedentes, generación,
-autoconsumo, demanda máxima, calidad de datos, hora de sincronización,
-cobertura tarifaria y resúmenes de costes disponibles. El botón de
+autoconsumo, demanda máxima, calidad de datos, hora de sincronización y
+resúmenes mensuales de costes. Los sensores de coste tarifario se exponen por
+perfil y su nombre incluye el perfil; los perfiles adicionales reciben
+entidades propias para cada cargo. La tabla/serie de resultados de coste para
+todo el histórico sigue pendiente. El botón de
 sincronización solicita una actualización al proveedor. El botón de reproceso
 recalcula estadísticas con lecturas guardadas localmente e históricos de
 Recorder, sin contactar con Datadis. Si alguna acción falla, Home Assistant
@@ -116,7 +128,7 @@ contrario, la energía podría contabilizarse dos veces.
 ## Estimación CNMC y envío de datos
 
 La simulación PVPC de CNMC está desactivada por defecto y se configura por
-suministro. Habilitar la opción deja disponible el botón; la petición solo se
+suministro, de forma independiente de los perfiles tarifarios. Habilitar la opción deja disponible el botón; la petición solo se
 realiza al pulsarlo. Se envían al simulador externo los datos del suministro y
 código postal, las potencias contratadas y la curva completa de consumo medido
 del periodo seleccionado.
