@@ -1,0 +1,284 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con Datadis",
+        "description": "Usa tu cuenta de Datadis. Las credenciales se guardan en esta instancia de Home Assistant.",
+        "data": {
+          "username": "Usuario / NIF",
+          "password": "Contraseña"
+        }
+      },
+      "supply": {
+        "title": "Elegir suministro",
+        "description": "Cada suministro se configura como una entrada independiente.",
+        "data": {
+          "cups": "Suministro (CUPS)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Volver a autenticar con Datadis",
+        "description": "Introduce la nueva contraseña de Datadis.",
+        "data": {
+          "password": "Contraseña"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Datadis ha rechazado las credenciales.",
+      "cannot_connect": "No se pudo conectar con Datadis. Inténtalo más tarde.",
+      "invalid_response": "Datadis devolvió una respuesta inesperada.",
+      "no_supplies": "Datadis no devolvió suministros.",
+      "all_configured": "Todos los suministros disponibles ya están configurados."
+    },
+    "abort": {
+      "already_configured": "Este suministro ya está configurado.",
+      "no_supplies": "Datadis no devolvió suministros.",
+      "all_configured": "Todos los suministros disponibles ya están configurados.",
+      "invalid_supply": "El suministro seleccionado ya no está disponible."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configurar la tarifa eléctrica",
+        "description": "Configura las entradas fijas de tarifa y cualquier número de cargos adicionales. Si falta histórico, la estimación de tarifa queda parcial. Al habilitar CNMC, el botón enviará tu CUPS, código postal, potencias contratadas y curva completa de consumo medido al simulador externo.",
+        "menu_options": {
+          "tariff": "Configurar sensores de tarifa",
+          "additional_charges": "Gestionar cargos adicionales",
+          "finish": "Guardar"
+        }
+      },
+      "tariff": {
+        "title": "Configurar sensores de tarifa",
+        "description": "Selecciona sensores con histórico de medición. Los cargos diarios se reparten entre las horas del día local. El sensor de potencia debe aportar el coste diario total ya combinado entre todos los periodos; Energy Data no modela periodos de potencia. El impuesto eléctrico se aplica a energía, potencia, financiación del bono social y compensación de excedentes; el IVA incluye también el alquiler del contador y todos los cargos adicionales.",
+        "data": {
+          "energy_price_entity": "Sensor horario de precio de energía",
+          "power_charge_entity": "Sensor del coste total diario de potencia (€/día)",
+          "meter_rent_entity": "Sensor de alquiler del contador (€/día)",
+          "social_bonus_entity": "Sensor de financiación del bono social (€/día)",
+          "electricity_tax_entity": "Sensor del impuesto eléctrico (%)",
+          "vat_entity": "Sensor del IVA (%)",
+          "export_compensation_entity": "Sensor de compensación de excedentes (€/kWh)",
+          "cnmc_enabled": "Habilitar simulación PVPC de CNMC (envío externo de datos)",
+          "cnmc_postal_code": "Código postal para la estimación CNMC"
+        }
+      },
+      "additional_charges": {
+        "title": "Gestionar cargos adicionales",
+        "description": "Añade cargos como el mínimo comunitario u otros conceptos variables de factura. Cada cargo usa el histórico horario de Recorder y puede calcularse por kWh o por día local. No añadas un concepto que ya esté representado por uno de los sensores tarifarios.",
+        "menu_options": {
+          "add_extra_charge": "Añadir un cargo",
+          "edit_extra_charge": "Editar un cargo",
+          "remove_extra_charge": "Eliminar un cargo",
+          "back_to_settings": "Volver a los ajustes"
+        }
+      },
+      "add_extra_charge": {
+        "title": "Añadir un cargo adicional",
+        "description": "Un sensor por kWh se multiplica por el consumo horario. Un sensor por día se reparte entre las horas reales del día local.",
+        "data": {
+          "name": "Nombre del cargo",
+          "entity_id": "Sensor con histórico",
+          "basis": "Base del cargo",
+          "electricity_taxable": "Incluir en la base del impuesto eléctrico"
+        },
+        "data_description": {
+          "electricity_taxable": "La base del IVA incluye todos los cargos adicionales, independientemente de esta opción."
+        }
+      },
+      "edit_extra_charge": {
+        "title": "Elegir un cargo para editar",
+        "data": {
+          "charge_id": "Cargo"
+        }
+      },
+      "edit_extra_charge_details": {
+        "title": "Editar un cargo adicional",
+        "description": "Un sensor por kWh se multiplica por el consumo horario. Un sensor por día se reparte entre las horas reales del día local.",
+        "data": {
+          "name": "Nombre del cargo",
+          "entity_id": "Sensor con histórico",
+          "basis": "Base del cargo",
+          "electricity_taxable": "Incluir en la base del impuesto eléctrico"
+        },
+        "data_description": {
+          "electricity_taxable": "La base del IVA incluye todos los cargos adicionales, independientemente de esta opción."
+        }
+      },
+      "remove_extra_charge": {
+        "title": "Elegir un cargo para eliminar",
+        "data": {
+          "charge_id": "Cargo"
+        }
+      },
+      "back_to_settings": {
+        "title": "Volver a los ajustes"
+      },
+      "finish": {
+        "title": "Guardar ajustes de tarifa"
+      }
+    },
+    "error": {
+      "invalid_entity": "Selecciona un sensor disponible con un valor numérico.",
+      "invalid_unit": "La unidad del sensor seleccionado no es válida para este componente tarifario.",
+      "no_statistics": "El sensor debe usar la clase measurement para disponer de estadísticas horarias.",
+      "invalid_value": "El valor del sensor debe ser un número finito.",
+      "invalid_postal_code": "Introduce un código postal de cinco cifras para habilitar CNMC.",
+      "energy_price_required": "Selecciona un sensor horario de precio de energía antes de guardar.",
+      "invalid_extra_charge_name": "Introduce un nombre de cargo de hasta 64 caracteres.",
+      "duplicate_extra_charge_name": "Cada cargo adicional debe tener un nombre único.",
+      "invalid_extra_charge_basis": "Selecciona una base de cálculo válida.",
+      "invalid_extra_charge_taxability": "Indica si el cargo está sujeto al impuesto eléctrico.",
+      "invalid_extra_charge": "El cargo seleccionado ya no está disponible."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "latest_consumption": {
+        "name": "Último consumo horario"
+      },
+      "latest_generation": {
+        "name": "Última generación"
+      },
+      "latest_self_consumption": {
+        "name": "Último autoconsumo"
+      },
+      "latest_export": {
+        "name": "Última energía exportada"
+      },
+      "maximum_demand": {
+        "name": "Última potencia máxima"
+      },
+      "data_quality": {
+        "name": "Calidad de la última lectura",
+        "state": {
+          "measured": "Medida",
+          "estimated": "Estimada",
+          "unknown": "Calidad del proveedor desconocida",
+          "unresolved_time": "Hora no resuelta"
+        }
+      },
+      "last_synced": {
+        "name": "Última sincronización correcta"
+      },
+      "latest_energy_cost": {
+        "name": "Estimación del último componente horario de energía"
+      },
+      "month_energy_cost": {
+        "name": "Coste mensual de energía de días completos"
+      },
+      "projected_month_energy_cost": {
+        "name": "Proyección mensual del coste de energía"
+      },
+      "energy_cost_coverage": {
+        "name": "Cobertura del coste de energía",
+        "state": {
+          "complete": "Completa",
+          "partial": "Parcial",
+          "no_price_history": "Sin histórico horario de precios",
+          "unconfigured": "Sensor de precio sin configurar",
+          "awaiting_day": "Esperando un día completo"
+        }
+      },
+      "energy_cost_covered_days": {
+        "name": "Días completos incluidos en la proyección"
+      },
+      "energy_cost_uncovered_hours": {
+        "name": "Horas sin cobertura este mes"
+      },
+      "energy_cost_cutoff": {
+        "name": "Fecha de corte del coste de energía"
+      },
+      "latest_tariff_cost": {
+        "name": "Estimación horaria más reciente de la tarifa libre"
+      },
+      "month_tariff_cost": {
+        "name": "Coste de la tarifa libre en días completos"
+      },
+      "projected_month_tariff_cost": {
+        "name": "Proyección mensual de la tarifa libre"
+      },
+      "tariff_cost_coverage": {
+        "name": "Cobertura del coste de la tarifa libre",
+        "state": {
+          "complete": "Completa para los componentes seleccionados",
+          "partial": "Parcial",
+          "no_price_history": "Sin histórico horario de tarifa",
+          "unconfigured": "Sensores tarifarios sin configurar",
+          "awaiting_day": "A la espera de un día completo"
+        }
+      },
+      "tariff_cost_covered_days": {
+        "name": "Días completos incluidos en la proyección tarifaria"
+      },
+      "tariff_cost_uncovered_hours": {
+        "name": "Horas tarifarias sin cubrir este mes"
+      },
+      "month_tariff_energy_cost": {
+        "name": "Componente de energía de la tarifa en días completos"
+      },
+      "month_tariff_power_cost": {
+        "name": "Componente de potencia de la tarifa en días completos"
+      },
+      "month_tariff_fixed_cost": {
+        "name": "Alquiler del contador en días completos"
+      },
+      "month_tariff_social_bonus_cost": {
+        "name": "Financiación del bono social en días completos"
+      },
+      "month_tariff_export_credit": {
+        "name": "Compensación de excedentes en días completos"
+      },
+      "month_tariff_taxes": {
+        "name": "Impuestos en días completos"
+      },
+      "month_tariff_additional_charges": {
+        "name": "Cargos adicionales en días completos"
+      },
+      "cnmc_estimate_status": {
+        "name": "Estado de la estimación CNMC",
+        "state": {
+          "disabled": "Deshabilitada",
+          "not_calculated": "Sin calcular",
+          "calculated": "Calculada"
+        }
+      },
+      "cnmc_total_cost": {
+        "name": "Estimación total PVPC de CNMC"
+      },
+      "cnmc_energy_cost": {
+        "name": "Componente de energía PVPC de CNMC"
+      },
+      "cnmc_power_cost": {
+        "name": "Componente de potencia PVPC de CNMC"
+      },
+      "cnmc_rent_cost": {
+        "name": "Alquiler de contador PVPC de CNMC"
+      },
+      "cnmc_tax_cost": {
+        "name": "Componente de impuestos PVPC de CNMC"
+      },
+      "contracted_power_p1": {
+        "name": "Potencia contratada P1"
+      },
+      "contracted_power_p2": {
+        "name": "Potencia contratada P2"
+      },
+      "contracted_power_p3": {
+        "name": "Potencia contratada P3"
+      }
+    },
+    "button": {
+      "synchronize": {
+        "name": "Sincronizar ahora"
+      },
+      "reprocess_statistics": {
+        "name": "Reprocesar costes y estadísticas"
+      },
+      "simulate_cnmc": {
+        "name": "Calcular estimación PVPC con CNMC"
+      }
+    }
+  }
+}

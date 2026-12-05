@@ -1,0 +1,140 @@
+# Energy Data user guide
+
+Energy Data is an experimental custom integration for Home Assistant. It
+imports electricity-supply data from Datadis and estimates costs from tariff
+entities you select.
+
+> **Important:** Datadis access currently uses private, undocumented endpoints.
+> Availability, fields, limits and terms are not guaranteed. Cost results are
+> estimates, not invoices. See [the project status](project/roadmap.md).
+
+## Install
+
+The integration is not yet published. For a development installation, copy
+`custom_components/energy_data` into the `custom_components` directory of your
+Home Assistant configuration, restart Home Assistant, then add **Energy Data**
+from **Settings → Devices & services**.
+
+## Remove the integration
+
+To remove a supply, open **Settings → Devices & services**, open **Energy
+Data**, then select **⋮ → Delete** next to that supply's entry and confirm.
+Home Assistant removes its devices and entities; Energy Data also deletes that
+entry's local synchronization cache. Repeat for each supply you want to remove.
+
+If you installed the integration by copying its files, remove
+`custom_components/energy_data` from your Home Assistant configuration after
+removing all entries, then restart Home Assistant.
+
+## Configure a supply
+
+1. Enter your Datadis username and password in the Home Assistant form. Do not
+   place credentials in logs, issue reports, diagnostics or test data.
+2. Select one of the supplies returned by Datadis. Each config entry represents
+   one CUPS; create another entry for each additional supply.
+3. Open the entry's **Configure** screen to choose optional tariff inputs and,
+   separately, whether to enable the CNMC estimate.
+
+The integration refreshes provider data daily. Datadis may publish readings
+with a delay, and data availability can differ by distributor. Missing values
+are not treated as zero.
+
+## Configure tariff inputs
+
+Select Home Assistant sensor entities with hourly Recorder history. Inputs are
+validated for availability, numeric value, `measurement` state class and
+expected unit. The integration uses historical statistics for the reading
+time; it does not apply the sensor's current state to past consumption.
+
+| Input | Unit | Notes |
+|---|---|---|
+| Energy price | `€/kWh` | Required to calculate a configured market tariff. |
+| Total daily power charge | `€/day` | Optional; the value must already combine all power periods. |
+| Meter rent | `€/day` | Optional. |
+| Social-bonus funding | `€/day` | Optional fixed input. |
+| Electricity tax and VAT | `%` | Optional tax rates. |
+| Export compensation | `€/kWh` | Optional price for exported energy. |
+
+You can configure any number of additional charges. Give each a unique name,
+select a historical sensor, and choose a basis:
+
+- **Per kWh:** the sensor's hourly rate is multiplied by hourly consumption.
+- **Per day:** the daily amount is divided among the actual hours in that
+  local day, including 23- or 25-hour daylight-saving days.
+
+For each additional charge, choose whether it is included in the electricity
+tax base. All configured additional charges are included in the VAT base.
+For a charge sensor, both a missing value and a recorded zero mean that the
+charge does not apply to that interval; a charge can have values for only part
+of a billing period without making it incomplete. Missing history for other
+required inputs, such as energy price, still makes the day incomplete. Do not
+configure the same bill item both as a fixed input and as an additional charge.
+
+An unconfigured optional input is excluded from the estimate. A **complete**
+coverage status therefore means complete for the selected inputs, not that
+every item on a supplier invoice is represented. The calculation is an
+estimate and may not reproduce invoice rounding or tax treatment.
+
+The current-month projection extrapolates the average of fully covered days
+to the number of calendar days in that month. It is not a seasonal or
+annual forecast. If you change a charge's configuration, its current basis and
+tax settings are used when recalculating stored history; configuration changes
+are not effective-dated. Use the selected sensor's own history to represent
+when a charge applies: both a missing value and zero mean no charge for that
+interval.
+
+For Spanish PVPC price sensors, you may use Home Assistant's official
+[Spain electricity hourly pricing integration](https://www.home-assistant.io/integrations/pvpc_hourly_pricing/).
+Energy Data accepts compatible generic sensors; it does not require or detect
+`energy_periods` or the PVPC integration.
+
+## Entities and statistics
+
+The integration creates sensors for available consumption, export, generation,
+self-consumption, maximum demand, data quality, synchronization time, tariff
+coverage and configured cost summaries. A synchronize button requests a
+provider update. A reprocess button recalculates statistics from locally stored
+readings and Recorder prices without contacting Datadis. If an action fails,
+Home Assistant reports the error instead of treating it as successful.
+
+Only readings labelled as measured and with an unambiguous timestamp are
+imported into the measured long-term statistics. Estimated readings and
+unresolved local times are not converted into measured values. Some local
+midnight labels remain unresolved until their meaning is confirmed.
+
+Before adding Datadis statistics to the Home Assistant Energy dashboard, check
+that another source such as Envoy is not already reporting the same grid
+import; otherwise the energy may be counted twice.
+
+## CNMC estimate and data sharing
+
+CNMC PVPC simulation is disabled by default and configured separately for each
+supply. Enabling the option makes its button available; the actual request is
+made only when you press that button. The request sends supply and postal-code
+information, contracted powers and the complete measured consumption curve
+required for the selected period to the external CNMC simulator.
+
+Do not enable this feature unless you agree to that transfer. The service
+contract, result semantics and retention behavior have not been independently
+verified. The CNMC result is a separate PVPC simulation; it is not the
+configured-tariff estimate or a comparison of arbitrary market offers.
+
+## Troubleshooting
+
+- **Authentication fails:** check the credentials in the config entry and use
+  Home Assistant's reauthentication flow if prompted.
+- **Rate limit / HTTP 429:** stop manual retries. Datadis's exact limits and
+  cooldown are not confirmed; repeated requests may prolong the interruption.
+  Successful resources are retained independently, but a rejected request
+  itself has no partial response to resume.
+- **Tariff coverage is partial:** confirm each configured sensor has the
+  expected unit, `measurement` state class and hourly Recorder history for the
+  period. The current sensor state is not a substitute for missing history.
+- **CNMC button is unavailable:** enable CNMC in that entry's options. A
+  simulation also needs a complete measured curve; estimated or unresolved
+  intervals are not filled with zero.
+- **A timestamp is missing:** the source label may be ambiguous. Energy Data
+  does not guess the instant; this may reduce statistics or block CNMC.
+
+For development status, known validation results and unresolved tasks, see the
+[roadmap](project/roadmap.md) and [validation log](project/validation-log.md).

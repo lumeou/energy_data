@@ -1,0 +1,714 @@
+"""Shared Datadis updates and Recorder statistics import."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components.recorder.models import (
+    StatisticData,
+    StatisticMeanType,
+    StatisticMetaData,
+)
+from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.const import UnitOfEnergy
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    HomeAssistantError,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
+from homeassistant.util.unit_conversion import EnergyConverter
+
+from .api.cnmc.exceptions import CNMCError, CNMCIncompleteConsumption
+from .api.datadis.client import oldest_supported_month
+from .api.datadis.exceptions import (
+    DatadisAuthenticationError,
+    DatadisConnectionError,
+    DatadisError,
+    DatadisInvalidResponse,
+    DatadisRateLimitError,
+)
+from .const import (
+    CONF_CUPS,
+    CONF_DISTRIBUTOR_CODE,
+    CONF_POINT_TYPE,
+    DOMAIN,
+    LEGACY_OPT_POWER_PRICE_P1_ENTITY,
+    LEGACY_OPT_POWER_PRICE_P2_ENTITY,
+    OPT_ADDITIONAL_CHARGES,
+    OPT_CNMC_ENABLED,
+    OPT_CNMC_POSTAL_CODE,
+    OPT_ELECTRICITY_TAX_ENTITY,
+    OPT_ENERGY_PRICE_ENTITY,
+    OPT_EXPORT_COMPENSATION_ENTITY,
+    OPT_METER_RENT_ENTITY,
+    OPT_POWER_CHARGE_ENTITY,
+    OPT_SOCIAL_BONUS_ENTITY,
+    OPT_VAT_ENTITY,
+    STORE_VERSION,
+    SYNC_OVERLAP,
+    UPDATE_INTERVAL,
+)
+from .costs.extra_charges import (
+    parse_configured_additional_charges,
+)
+from .costs.history import (
+    EnergyCostSummary,
+    TariffCostSummary,
+    async_get_hourly_entity_values,
+    calculate_energy_cost_summary,
+    calculate_tariff_cost_summary,
+)
+from .models import ConsumptionReading, Contract, MaximumDemand, Supply
+
+if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
+
+    from .api.cnmc.client import CNMCClient
+    from .api.cnmc.models import CNMCBillEstimate
+    from .api.provider import EnergyDataProvider
+
+_LOGGER = logging.getLogger(__name__)
+_STORE_KEY = "electricity_data"
+
+
+def _entry_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Create the local history store for one config entry."""
+    return Store(hass, STORE_VERSION, f"{DOMAIN}_{entry_id}_{_STORE_KEY}")
+
+
+async def async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
+    """Remove cached readings when their config entry is deleted."""
+    await _entry_store(hass, entry_id).async_remove()
+
+
+@dataclass(frozen=True, slots=True)
+class EnergyData:
+    """Current and historical normalized data for one supply."""
+
+    supply: Supply
+    contracts: tuple[Contract, ...]
+    consumption: tuple[ConsumptionReading, ...]
+    maximum_demand: tuple[MaximumDemand, ...]
+    last_synced: datetime
+    energy_cost: EnergyCostSummary
+    tariff_cost: TariffCostSummary
+    cnmc_estimate: CNMCBillEstimate | None = None
+
+    @property
+    def latest_consumption(self) -> ConsumptionReading | None:
+        """Return the newest provider reading in local calendar order."""
+        return self.latest_reading
+
+    @property
+    def latest_reading(self) -> ConsumptionReading | None:
+        """Return the newest reading, retaining unresolved local intervals."""
+        return max(
+            self.consumption,
+            key=lambda item: (
+                item.local_date,
+                item.local_time,
+                item.local_occurrence,
+            ),
+            default=None,
+        )
+
+    @property
+    def latest_maximum_demand(self) -> MaximumDemand | None:
+        """Return the newest maximum-demand reading."""
+        return max(self.maximum_demand, key=lambda item: item.timestamp, default=None)
+
+    @property
+    def current_contract(self) -> Contract | None:
+        """Return the contract active today, if the provider reports one."""
+        today = self.last_synced.date()
+        active = [
+            contract
+            for contract in self.contracts
+            if (contract.start_date is None or contract.start_date <= today)
+            and (contract.end_date is None or contract.end_date >= today)
+        ]
+        return max(
+            active,
+            key=lambda contract: contract.start_date or date.min,
+            default=None,
+        )
+
+
+class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
+    """Fetch provider data once and expose it to all entities."""
+
+    config_entry: ConfigEntry[EnergyDataCoordinator]
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry[EnergyDataCoordinator],
+        client: EnergyDataProvider,
+        cnmc_client: CNMCClient,
+        timezone: ZoneInfo,
+    ) -> None:
+        """Initialize the coordinator and native HA storage."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=UPDATE_INTERVAL,
+            always_update=False,
+        )
+        self.client = client
+        self.cnmc_client = cnmc_client
+        self.timezone = timezone
+        self.supply = Supply(
+            cups=entry.data[CONF_CUPS],
+            distributor_code=entry.data[CONF_DISTRIBUTOR_CODE],
+            point_type=entry.data[CONF_POINT_TYPE],
+        )
+        self.supply_id = hashlib.sha256(self.supply.cups.encode()).hexdigest()[:20]
+        self._store = _entry_store(hass, entry.entry_id)
+        self._stored: dict[str, Any] | None = None
+        try:
+            self.additional_charges = parse_configured_additional_charges(
+                entry.options.get(OPT_ADDITIONAL_CHARGES)
+            )
+        except ValueError as err:
+            raise ConfigEntryError(
+                "Saved additional tariff charges are invalid"
+            ) from err
+        self._legacy_power_rates_configured = any(
+            entry.options.get(option)
+            for option in (
+                LEGACY_OPT_POWER_PRICE_P1_ENTITY,
+                LEGACY_OPT_POWER_PRICE_P2_ENTITY,
+            )
+        )
+        if self._legacy_power_rates_configured:
+            _LOGGER.warning(
+                "Period-specific power rate options are no longer supported. "
+                "Configure a sensor with the total daily power charge; tariff "
+                "coverage will remain partial until then."
+            )
+
+    @property
+    def cnmc_enabled(self) -> bool:
+        """Return whether the user explicitly enabled CNMC data sharing."""
+        return self.config_entry.options.get(OPT_CNMC_ENABLED, False) is True
+
+    async def async_refresh_from_button(self) -> None:
+        """Refresh provider data and surface refresh failures to the action."""
+        await self.async_request_refresh()
+        if not self.last_update_success:
+            raise HomeAssistantError("Unable to synchronize Datadis data")
+
+    async def _async_setup(self) -> None:
+        """Load the cached history before the first incremental update."""
+        stored = await self._store.async_load()
+        if stored is not None and not isinstance(stored, dict):
+            raise UpdateFailed("Stored electricity data has an invalid shape")
+        self._stored = stored
+
+    async def _async_update_data(self) -> EnergyData:
+        """Fetch new readings and update the local history."""
+        now = datetime.now(self.timezone)
+        today = now.date()
+        end_date = today - timedelta(days=1)
+
+        try:
+            contracts = self._load_contracts()
+            if not self._contracts_are_synced():
+                contracts = await self.client.async_get_contracts(self.supply)
+                await self._async_persist_partial(contracts=contracts)
+
+            consumption_start = self._sync_start_date(
+                today, "consumption_synced_through"
+            )
+            if consumption_start <= end_date:
+                readings = await self.client.async_get_consumption(
+                    self.supply, consumption_start, end_date
+                )
+                await self._async_persist_partial(
+                    consumption=readings,
+                    consumption_synced_through=end_date,
+                )
+
+            maximum_demand_start = self._sync_start_date(
+                today, "maximum_demand_synced_through"
+            )
+            if maximum_demand_start <= end_date:
+                maximum_demand = await self.client.async_get_maximum_demand(
+                    self.supply, maximum_demand_start, end_date
+                )
+                await self._async_persist_partial(
+                    maximum_demand=maximum_demand,
+                    maximum_demand_synced_through=end_date,
+                )
+        except DatadisAuthenticationError as err:
+            raise ConfigEntryAuthFailed from err
+        except DatadisRateLimitError as err:
+            raise UpdateFailed("Datadis rate limit reached") from err
+        except (DatadisConnectionError, DatadisInvalidResponse) as err:
+            raise UpdateFailed("Unable to update Datadis data") from err
+        except DatadisError as err:
+            raise UpdateFailed("Unable to update Datadis data") from err
+
+        merged_readings = self._load_consumption()
+        merged_maximum = self._load_maximum_demand()
+        energy_cost, tariff_cost = await self._async_cost_summaries(
+            merged_readings, now
+        )
+        data = EnergyData(
+            supply=self.supply,
+            contracts=tuple(contracts),
+            consumption=tuple(merged_readings),
+            maximum_demand=tuple(merged_maximum),
+            last_synced=now,
+            energy_cost=energy_cost,
+            tariff_cost=tariff_cost,
+            cnmc_estimate=self.data.cnmc_estimate if self.data else None,
+        )
+        stored = self._serialize(data)
+        await self._store.async_save(stored)
+        self._stored = stored
+        self._import_consumption_statistics(data, consumption_start)
+        return data
+
+    async def _async_cost_summaries(
+        self,
+        readings: list[ConsumptionReading],
+        now: datetime,
+    ) -> tuple[EnergyCostSummary, TariffCostSummary]:
+        """Calculate energy-only and configured-tariff summaries from Recorder."""
+        configured_entities: dict[str, str] = {}
+        for name, option in (
+            ("energy_price", OPT_ENERGY_PRICE_ENTITY),
+            ("power_charge", OPT_POWER_CHARGE_ENTITY),
+            ("meter_rent", OPT_METER_RENT_ENTITY),
+            ("social_bonus", OPT_SOCIAL_BONUS_ENTITY),
+            ("electricity_tax", OPT_ELECTRICITY_TAX_ENTITY),
+            ("vat", OPT_VAT_ENTITY),
+            ("export_compensation", OPT_EXPORT_COMPENSATION_ENTITY),
+        ):
+            entity_id = self.config_entry.options.get(option)
+            if isinstance(entity_id, str) and entity_id:
+                configured_entities[name] = entity_id
+        for charge in self.additional_charges:
+            configured_entities[f"additional_charge:{charge.charge_id}"] = (
+                charge.entity_id
+            )
+        hourly_values = await async_get_hourly_entity_values(
+            self.hass, set(configured_entities.values()), readings
+        )
+        energy_entity_id = configured_entities.get("energy_price")
+        energy_cost = calculate_energy_cost_summary(
+            readings,
+            (
+                hourly_values.get(energy_entity_id, {})
+                if energy_entity_id is not None
+                else {}
+            ),
+            now.date(),
+            self.timezone,
+            configured=energy_entity_id is not None,
+        )
+        tariff_cost = calculate_tariff_cost_summary(
+            readings,
+            hourly_values,
+            now.date(),
+            self.timezone,
+            configured_entities=configured_entities,
+            additional_charges=self.additional_charges,
+            legacy_power_rates_configured=self._legacy_power_rates_configured,
+        )
+        return energy_cost, tariff_cost
+
+    def _sync_start_date(self, today: date, cursor_key: str) -> date:
+        """Choose a resource-specific full-history start or correction overlap."""
+        earliest = oldest_supported_month(today)
+        latest = self._sync_cursor(cursor_key)
+        if latest is None:
+            if cursor_key == "consumption_synced_through":
+                consumption = self._load_consumption()
+                latest = max((item.local_date for item in consumption), default=None)
+            else:
+                maximum_demand = self._load_maximum_demand()
+                latest = max(
+                    (
+                        item.timestamp.astimezone(self.timezone).date()
+                        for item in maximum_demand
+                    ),
+                    default=None,
+                )
+        if latest is None:
+            latest = self._legacy_sync_date()
+        if latest is None:
+            return earliest
+        return max(earliest, latest - SYNC_OVERLAP)
+
+    def _sync_cursor(self, cursor_key: str) -> date | None:
+        """Read a persisted endpoint cursor, rejecting malformed state."""
+        if not self._stored:
+            return None
+        value = self._stored.get(cursor_key)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise UpdateFailed(f"Stored {cursor_key} is invalid")
+        try:
+            return date.fromisoformat(value)
+        except ValueError as err:
+            raise UpdateFailed(f"Stored {cursor_key} is invalid") from err
+
+    def _legacy_sync_date(self) -> date | None:
+        """Recover the last successful date from stores created before cursors."""
+        if not self._stored or "last_synced" not in self._stored:
+            return None
+        value = self._stored["last_synced"]
+        if not isinstance(value, str):
+            raise UpdateFailed("Stored last_synced is invalid")
+        try:
+            last_synced = datetime.fromisoformat(value)
+        except ValueError as err:
+            raise UpdateFailed("Stored last_synced is invalid") from err
+        return last_synced.date() - timedelta(days=1)
+
+    def _contracts_are_synced(self) -> bool:
+        """Check the persisted success marker, including legacy complete stores."""
+        if not self._stored:
+            return False
+        synced = self._stored.get("contracts_synced")
+        if isinstance(synced, bool):
+            return synced
+        return "last_synced" in self._stored or bool(self._load_contracts())
+
+    def _load_contracts(self) -> list[Contract]:
+        """Restore normalized contracts from native HA storage."""
+        if not self._stored:
+            return []
+        return [
+            Contract(
+                start_date=date.fromisoformat(item["start_date"])
+                if item["start_date"]
+                else None,
+                end_date=date.fromisoformat(item["end_date"])
+                if item["end_date"]
+                else None,
+                marketer=item["marketer"],
+                distributor_code=item["distributor_code"],
+                contracted_power_kw=tuple(
+                    Decimal(value) for value in item["contracted_power_kw"]
+                ),
+            )
+            for item in self._stored.get("contracts", [])
+        ]
+
+    def _load_consumption(self) -> list[ConsumptionReading]:
+        """Restore normalized consumption from native HA storage."""
+        if not self._stored:
+            return []
+        return [
+            ConsumptionReading(
+                timestamp=datetime.fromisoformat(item["timestamp"])
+                if item["timestamp"]
+                else None,
+                local_date=date.fromisoformat(item["local_date"]),
+                local_time=item["local_time"],
+                consumption_kwh=Decimal(item["consumption_kwh"]),
+                obtain_method=item["obtain_method"],
+                local_occurrence=item.get("local_occurrence", 0),
+                surplus_kwh=Decimal(item["surplus_kwh"])
+                if item["surplus_kwh"] is not None
+                else None,
+                generation_kwh=Decimal(item["generation_kwh"])
+                if item["generation_kwh"] is not None
+                else None,
+                self_consumption_kwh=Decimal(item["self_consumption_kwh"])
+                if item["self_consumption_kwh"] is not None
+                else None,
+                tariff_period=item["tariff_period"],
+            )
+            for item in self._stored.get("consumption", [])
+        ]
+
+    def _load_maximum_demand(self) -> list[MaximumDemand]:
+        """Restore normalized maximum demand from native HA storage."""
+        if not self._stored:
+            return []
+        return [
+            MaximumDemand(
+                timestamp=datetime.fromisoformat(item["timestamp"]),
+                value_kw=Decimal(item["value_kw"]),
+                tariff_period=item["tariff_period"],
+            )
+            for item in self._stored.get("maximum_demand", [])
+        ]
+
+    @staticmethod
+    def _merge_consumption(
+        old: list[ConsumptionReading], new: list[ConsumptionReading]
+    ) -> list[ConsumptionReading]:
+        """Replace overlapping records idempotently."""
+        updated_local_times = {(item.local_date, item.local_time) for item in new}
+        merged = {
+            EnergyDataCoordinator._consumption_key(item): item
+            for item in old
+            if (item.local_date, item.local_time) not in updated_local_times
+        }
+        merged.update(
+            {EnergyDataCoordinator._consumption_key(item): item for item in new}
+        )
+        return sorted(
+            merged.values(),
+            key=lambda item: (
+                item.timestamp.timestamp() if item.timestamp else float("inf"),
+                item.local_date,
+                item.local_time,
+            ),
+        )
+
+    @staticmethod
+    def _consumption_key(item: ConsumptionReading) -> str:
+        """Build a stable key that retains unresolved daylight-saving rows."""
+        if item.timestamp is not None:
+            return item.timestamp.isoformat()
+        return f"unresolved:{item.local_date}:{item.local_time}:{item.local_occurrence}"
+
+    @staticmethod
+    def _merge_maximum(
+        old: list[MaximumDemand], new: list[MaximumDemand]
+    ) -> list[MaximumDemand]:
+        """Replace maximum-demand records by instant."""
+        merged = {item.timestamp.isoformat(): item for item in old}
+        merged.update({item.timestamp.isoformat(): item for item in new})
+        return sorted(merged.values(), key=lambda item: item.timestamp)
+
+    def _serialize(self, data: EnergyData) -> dict[str, Any]:
+        """Serialize normalized data without provider responses or credentials."""
+        stored = self._serialize_components(
+            list(data.contracts),
+            list(data.consumption),
+            list(data.maximum_demand),
+        )
+        stored.update(
+            {
+                "contracts_synced": True,
+                "consumption_synced_through": (self._stored or {}).get(
+                    "consumption_synced_through"
+                ),
+                "maximum_demand_synced_through": (self._stored or {}).get(
+                    "maximum_demand_synced_through"
+                ),
+            }
+        )
+        stored["last_synced"] = data.last_synced.isoformat()
+        return stored
+
+    async def _async_persist_partial(
+        self,
+        *,
+        contracts: list[Contract] | None = None,
+        consumption: list[ConsumptionReading] | None = None,
+        consumption_synced_through: date | None = None,
+        maximum_demand: list[MaximumDemand] | None = None,
+        maximum_demand_synced_through: date | None = None,
+    ) -> None:
+        """Persist each successful provider resource before requesting the next."""
+        if consumption is not None and consumption_synced_through is None:
+            raise ValueError("A successful consumption request needs a sync cursor")
+        if maximum_demand is not None and maximum_demand_synced_through is None:
+            raise ValueError("A successful maximum-demand request needs a sync cursor")
+
+        stored = self._serialize_components(
+            contracts if contracts is not None else self._load_contracts(),
+            self._merge_consumption(self._load_consumption(), consumption or []),
+            self._merge_maximum(
+                self._load_maximum_demand(), maximum_demand or []
+            ),
+        )
+        if self._stored and "last_synced" in self._stored:
+            stored["last_synced"] = self._stored["last_synced"]
+        stored["contracts_synced"] = (
+            contracts is not None or self._contracts_are_synced()
+        )
+        stored["consumption_synced_through"] = (
+            consumption_synced_through.isoformat()
+            if consumption_synced_through is not None
+            else (self._stored or {}).get("consumption_synced_through")
+        )
+        stored["maximum_demand_synced_through"] = (
+            maximum_demand_synced_through.isoformat()
+            if maximum_demand_synced_through is not None
+            else (self._stored or {}).get("maximum_demand_synced_through")
+        )
+        await self._store.async_save(stored)
+        self._stored = stored
+
+    @staticmethod
+    def _serialize_components(
+        contracts: list[Contract],
+        consumption: list[ConsumptionReading],
+        maximum_demand: list[MaximumDemand],
+    ) -> dict[str, Any]:
+        """Serialize normalized provider data without credentials or raw payloads."""
+        return {
+            "contracts": [
+                {
+                    "start_date": item.start_date.isoformat()
+                    if item.start_date
+                    else None,
+                    "end_date": item.end_date.isoformat() if item.end_date else None,
+                    "marketer": item.marketer,
+                    "distributor_code": item.distributor_code,
+                    "contracted_power_kw": [
+                        str(value) for value in item.contracted_power_kw
+                    ],
+                }
+                for item in contracts
+            ],
+            "consumption": [
+                {
+                    "timestamp": item.timestamp.isoformat() if item.timestamp else None,
+                    "local_date": item.local_date.isoformat(),
+                    "local_time": item.local_time,
+                    "local_occurrence": item.local_occurrence,
+                    "consumption_kwh": str(item.consumption_kwh),
+                    "obtain_method": item.obtain_method,
+                    "surplus_kwh": str(item.surplus_kwh)
+                    if item.surplus_kwh is not None
+                    else None,
+                    "generation_kwh": str(item.generation_kwh)
+                    if item.generation_kwh is not None
+                    else None,
+                    "self_consumption_kwh": str(item.self_consumption_kwh)
+                    if item.self_consumption_kwh is not None
+                    else None,
+                    "tariff_period": item.tariff_period,
+                }
+                for item in consumption
+            ],
+            "maximum_demand": [
+                {
+                    "timestamp": item.timestamp.isoformat(),
+                    "value_kw": str(item.value_kw),
+                    "tariff_period": item.tariff_period,
+                }
+                for item in maximum_demand
+            ],
+        }
+
+    def _import_consumption_statistics(
+        self, data: EnergyData, start_date: date
+    ) -> None:
+        """Import measured hourly consumption as external long-term statistics."""
+        statistic_id = f"{DOMAIN}:{self.supply_id}_consumption"
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name=f"{self.config_entry.title} imported energy",
+            source=DOMAIN,
+            statistic_id=statistic_id,
+            unit_class=EnergyConverter.UNIT_CLASS,
+            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        )
+        measured = sorted(
+            (
+                item
+                for item in data.consumption
+                if item.is_real and item.timestamp is not None
+            ),
+            key=lambda item: (
+                item.timestamp.timestamp()
+                if item.timestamp is not None
+                else float("-inf")
+            ),
+        )
+        if not measured:
+            return
+
+        import_start = date.min if start_date == date.min else start_date - SYNC_OVERLAP
+        cumulative = Decimal(0)
+        statistics: list[StatisticData] = []
+        for item in measured:
+            assert item.timestamp is not None
+            cumulative += item.consumption_kwh
+            if item.local_date < import_start:
+                continue
+            statistics.append(
+                StatisticData(
+                    start=item.timestamp.replace(minute=0, second=0, microsecond=0),
+                    state=float(item.consumption_kwh),
+                    sum=float(cumulative),
+                )
+            )
+        if statistics:
+            async_add_external_statistics(self.hass, metadata, statistics)
+
+    async def async_reprocess_statistics(self) -> None:
+        """Replace all imported consumption statistics from the stored history."""
+        if self.data is None:
+            raise UpdateFailed("No electricity history is loaded")
+        energy_cost, tariff_cost = await self._async_cost_summaries(
+            list(self.data.consumption),
+            datetime.now(self.timezone),
+        )
+        data = replace(
+            self.data,
+            energy_cost=energy_cost,
+            tariff_cost=tariff_cost,
+        )
+        self.async_set_updated_data(data)
+        self._import_consumption_statistics(data, date.min)
+
+    async def async_simulate_cnmc(self) -> None:
+        """Request a PVPC estimate after explicit per-entry CNMC opt-in."""
+        if not self.cnmc_enabled:
+            raise UpdateFailed("CNMC data sharing is not enabled")
+        if self.data is None:
+            raise UpdateFailed("No electricity history is loaded")
+        postal_code = self.config_entry.options.get(OPT_CNMC_POSTAL_CODE)
+        contract = self.data.current_contract
+        if (
+            not isinstance(postal_code, str)
+            or len(postal_code) != 5
+            or not postal_code.isdigit()
+            or contract is None
+            or len(contract.contracted_power_kw) < 2
+        ):
+            raise UpdateFailed(
+                "CNMC simulation requires postal code and two power periods"
+            )
+
+        today = datetime.now(self.timezone).date()
+        start_date = today.replace(day=1)
+        end_date = today - timedelta(days=1)
+        if start_date > end_date:
+            raise UpdateFailed("CNMC simulation requires at least one complete day")
+        try:
+            estimate = await self.cnmc_client.async_calculate_bill(
+                self.supply.cups,
+                postal_code,
+                list(self.data.consumption),
+                start_date,
+                end_date,
+                (contract.contracted_power_kw[0], contract.contracted_power_kw[1]),
+            )
+        except CNMCIncompleteConsumption as err:
+            raise UpdateFailed(
+                "CNMC requires complete measured hourly consumption"
+            ) from err
+        except CNMCError as err:
+            raise UpdateFailed("CNMC simulation failed") from err
+
+        self.async_set_updated_data(replace(self.data, cnmc_estimate=estimate))

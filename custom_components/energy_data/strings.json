@@ -1,0 +1,284 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Datadis",
+        "description": "Use your Datadis account. Credentials are stored in this Home Assistant instance.",
+        "data": {
+          "username": "Username / NIF",
+          "password": "Password"
+        }
+      },
+      "supply": {
+        "title": "Choose a supply",
+        "description": "Each supply is configured as a separate entry.",
+        "data": {
+          "cups": "Supply (CUPS)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate with Datadis",
+        "description": "Enter the updated Datadis password.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Datadis rejected the credentials.",
+      "cannot_connect": "Could not connect to Datadis. Try again later.",
+      "invalid_response": "Datadis returned an unexpected response.",
+      "no_supplies": "No supplies were returned by Datadis.",
+      "all_configured": "All available supplies are already configured."
+    },
+    "abort": {
+      "already_configured": "This supply is already configured.",
+      "no_supplies": "No supplies were returned by Datadis.",
+      "all_configured": "All available supplies are already configured.",
+      "invalid_supply": "The selected supply is no longer available."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure energy pricing",
+        "description": "Configure the fixed tariff inputs and any number of additional charges. Missing historical values make the tariff estimate partial. Enabling CNMC allows the estimate button to send your CUPS, postal code, contracted powers and complete measured consumption curve to the external CNMC simulator.",
+        "menu_options": {
+          "tariff": "Configure tariff sensors",
+          "additional_charges": "Manage additional charges",
+          "finish": "Save"
+        }
+      },
+      "tariff": {
+        "title": "Configure tariff sensors",
+        "description": "Select sensors with measurement history. Daily charges are divided across the local day's hours. The power sensor must provide the total daily charge already combined across all periods; Energy Data does not model power periods. Electricity tax applies to energy, power, social-bonus funding and export credit; VAT also includes meter rent and all additional charges.",
+        "data": {
+          "energy_price_entity": "Hourly energy-price sensor",
+          "power_charge_entity": "Total daily power charge sensor (€/day)",
+          "meter_rent_entity": "Meter rental sensor (€/day)",
+          "social_bonus_entity": "Social-bonus funding sensor (€/day)",
+          "electricity_tax_entity": "Electricity tax sensor (%)",
+          "vat_entity": "VAT sensor (%)",
+          "export_compensation_entity": "Export compensation sensor (€/kWh)",
+          "cnmc_enabled": "Enable CNMC PVPC simulation (external data sharing)",
+          "cnmc_postal_code": "Postal code for the CNMC estimate"
+        }
+      },
+      "additional_charges": {
+        "title": "Manage additional charges",
+        "description": "Add charges such as community fees or other variable bill items. Each charge uses hourly Recorder history and can be priced per kWh or per local day. Do not add an item already represented by one of the tariff sensors.",
+        "menu_options": {
+          "add_extra_charge": "Add a charge",
+          "edit_extra_charge": "Edit a charge",
+          "remove_extra_charge": "Remove a charge",
+          "back_to_settings": "Back to settings"
+        }
+      },
+      "add_extra_charge": {
+        "title": "Add an additional charge",
+        "description": "A per-kWh sensor is multiplied by hourly consumption. A per-day sensor is divided across the local day's actual hours.",
+        "data": {
+          "name": "Charge name",
+          "entity_id": "Historical sensor",
+          "basis": "Charge basis",
+          "electricity_taxable": "Include in the electricity-tax base"
+        },
+        "data_description": {
+          "electricity_taxable": "The VAT base includes all additional charges regardless of this setting."
+        }
+      },
+      "edit_extra_charge": {
+        "title": "Choose a charge to edit",
+        "data": {
+          "charge_id": "Charge"
+        }
+      },
+      "edit_extra_charge_details": {
+        "title": "Edit an additional charge",
+        "description": "A per-kWh sensor is multiplied by hourly consumption. A per-day sensor is divided across the local day's actual hours.",
+        "data": {
+          "name": "Charge name",
+          "entity_id": "Historical sensor",
+          "basis": "Charge basis",
+          "electricity_taxable": "Include in the electricity-tax base"
+        },
+        "data_description": {
+          "electricity_taxable": "The VAT base includes all additional charges regardless of this setting."
+        }
+      },
+      "remove_extra_charge": {
+        "title": "Choose a charge to remove",
+        "data": {
+          "charge_id": "Charge"
+        }
+      },
+      "back_to_settings": {
+        "title": "Back to settings"
+      },
+      "finish": {
+        "title": "Save tariff settings"
+      }
+    },
+    "error": {
+      "invalid_entity": "Select an available sensor with a numeric value.",
+      "invalid_unit": "The selected sensor has an unsupported unit for this tariff input.",
+      "no_statistics": "The sensor must use the measurement state class to provide hourly statistics.",
+      "invalid_value": "The sensor value must be a finite number.",
+      "invalid_postal_code": "Enter a five-digit postal code to enable CNMC.",
+      "energy_price_required": "Select an hourly energy-price sensor before saving.",
+      "invalid_extra_charge_name": "Enter a charge name of up to 64 characters.",
+      "duplicate_extra_charge_name": "Each additional charge must have a unique name.",
+      "invalid_extra_charge_basis": "Choose a supported charge basis.",
+      "invalid_extra_charge_taxability": "Choose whether this charge is subject to electricity tax.",
+      "invalid_extra_charge": "The selected charge is no longer available."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "latest_consumption": {
+        "name": "Latest hourly consumption"
+      },
+      "latest_generation": {
+        "name": "Latest generation"
+      },
+      "latest_self_consumption": {
+        "name": "Latest self-consumption"
+      },
+      "latest_export": {
+        "name": "Latest exported energy"
+      },
+      "maximum_demand": {
+        "name": "Latest maximum demand"
+      },
+      "data_quality": {
+        "name": "Latest reading quality",
+        "state": {
+          "measured": "Measured",
+          "estimated": "Estimated",
+          "unknown": "Unknown provider quality",
+          "unresolved_time": "Time could not be resolved"
+        }
+      },
+      "last_synced": {
+        "name": "Last successful sync"
+      },
+      "latest_energy_cost": {
+        "name": "Latest hourly energy component estimate"
+      },
+      "month_energy_cost": {
+        "name": "Monthly energy cost from complete days"
+      },
+      "projected_month_energy_cost": {
+        "name": "Projected monthly energy cost"
+      },
+      "energy_cost_coverage": {
+        "name": "Energy-cost coverage",
+        "state": {
+          "complete": "Complete",
+          "partial": "Partial",
+          "no_price_history": "No hourly price history",
+          "unconfigured": "Price sensor not configured",
+          "awaiting_day": "Awaiting a complete day"
+        }
+      },
+      "energy_cost_covered_days": {
+        "name": "Complete days included in projection"
+      },
+      "energy_cost_uncovered_hours": {
+        "name": "Uncovered hours this month"
+      },
+      "energy_cost_cutoff": {
+        "name": "Energy-cost data cutoff"
+      },
+      "latest_tariff_cost": {
+        "name": "Latest hourly market-tariff estimate"
+      },
+      "month_tariff_cost": {
+        "name": "Market-tariff cost from complete days"
+      },
+      "projected_month_tariff_cost": {
+        "name": "Projected monthly market-tariff cost"
+      },
+      "tariff_cost_coverage": {
+        "name": "Market-tariff cost coverage",
+        "state": {
+          "complete": "Complete for selected components",
+          "partial": "Partial",
+          "no_price_history": "No hourly tariff history",
+          "unconfigured": "Tariff sensors not configured",
+          "awaiting_day": "Awaiting a complete day"
+        }
+      },
+      "tariff_cost_covered_days": {
+        "name": "Complete tariff days included in projection"
+      },
+      "tariff_cost_uncovered_hours": {
+        "name": "Tariff hours missing this month"
+      },
+      "month_tariff_energy_cost": {
+        "name": "Market-tariff energy component from complete days"
+      },
+      "month_tariff_power_cost": {
+        "name": "Market-tariff power component from complete days"
+      },
+      "month_tariff_fixed_cost": {
+        "name": "Meter-rental component from complete days"
+      },
+      "month_tariff_social_bonus_cost": {
+        "name": "Social-bonus component from complete days"
+      },
+      "month_tariff_export_credit": {
+        "name": "Export credit from complete days"
+      },
+      "month_tariff_taxes": {
+        "name": "Taxes from complete days"
+      },
+      "month_tariff_additional_charges": {
+        "name": "Additional charges from complete days"
+      },
+      "cnmc_estimate_status": {
+        "name": "CNMC estimate status",
+        "state": {
+          "disabled": "Disabled",
+          "not_calculated": "Not calculated",
+          "calculated": "Calculated"
+        }
+      },
+      "cnmc_total_cost": {
+        "name": "CNMC PVPC total estimate"
+      },
+      "cnmc_energy_cost": {
+        "name": "CNMC PVPC energy component"
+      },
+      "cnmc_power_cost": {
+        "name": "CNMC PVPC power component"
+      },
+      "cnmc_rent_cost": {
+        "name": "CNMC PVPC meter rental"
+      },
+      "cnmc_tax_cost": {
+        "name": "CNMC PVPC tax component"
+      },
+      "contracted_power_p1": {
+        "name": "Contracted power P1"
+      },
+      "contracted_power_p2": {
+        "name": "Contracted power P2"
+      },
+      "contracted_power_p3": {
+        "name": "Contracted power P3"
+      }
+    },
+    "button": {
+      "synchronize": {
+        "name": "Synchronize now"
+      },
+      "reprocess_statistics": {
+        "name": "Reprocess costs and statistics"
+      },
+      "simulate_cnmc": {
+        "name": "Calculate PVPC estimate with CNMC"
+      }
+    }
+  }
+}

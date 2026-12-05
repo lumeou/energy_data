@@ -1,0 +1,184 @@
+"""Recorder-backed cost recalculation tests."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.db_schema import Statistics, StatisticsMeta
+from homeassistant.components.recorder.models import (
+    StatisticMeanType,
+    StatisticMetaData,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+from homeassistant.helpers.recorder import async_initialize_recorder, session_scope
+from homeassistant.setup import async_setup_component
+
+from custom_components.energy_data.const import (
+    CONF_CUPS,
+    CONF_DISTRIBUTOR_CODE,
+    CONF_PASSWORD,
+    CONF_POINT_TYPE,
+    CONF_USERNAME,
+    DOMAIN,
+    OPT_ENERGY_PRICE_ENTITY,
+)
+from custom_components.energy_data.coordinator import EnergyData, EnergyDataCoordinator
+from custom_components.energy_data.costs.history import (
+    calculate_energy_cost_summary,
+    calculate_tariff_cost_summary,
+)
+from custom_components.energy_data.models import ConsumptionReading
+
+STATISTIC_ID = "sensor.synthetic_hourly_energy_price"
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+
+def _readings_for_day(day: date, timezone: ZoneInfo) -> list[ConsumptionReading]:
+    """Create a measured local-day curve with the correct number of hours."""
+    local_midnight = datetime.combine(day, time.min, tzinfo=timezone)
+    next_midnight = datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone)
+    start_utc = local_midnight.astimezone(UTC)
+    hours = int((next_midnight.astimezone(UTC) - start_utc).total_seconds() // 3600)
+    readings = []
+    for hour in range(hours):
+        timestamp = start_utc + timedelta(hours=hour)
+        local_time = timestamp.astimezone(timezone)
+        readings.append(
+            ConsumptionReading(
+                timestamp=timestamp,
+                local_date=day,
+                local_time=local_time.strftime("%H:%M"),
+                consumption_kwh=Decimal("1"),
+                obtain_method="Real",
+            )
+        )
+    return readings
+
+
+async def _write_price_statistics(
+    hass: HomeAssistant,
+    readings: list[ConsumptionReading],
+    mean: float,
+) -> None:
+    """Insert or replace synthetic hourly sensor statistics in Recorder."""
+
+    def write_statistics() -> None:
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.ARITHMETIC,
+            has_mean=True,
+            has_sum=False,
+            name="Synthetic hourly energy price",
+            source="sensor",
+            statistic_id=STATISTIC_ID,
+            unit_class=None,
+            unit_of_measurement="EUR/kWh",
+        )
+        with session_scope(hass=hass) as session:
+            statistic_meta = (
+                session.query(StatisticsMeta)
+                .filter_by(statistic_id=STATISTIC_ID)
+                .one_or_none()
+            )
+            if statistic_meta is None:
+                statistic_meta = StatisticsMeta(**metadata)
+                session.add(statistic_meta)
+                session.flush()
+            session.query(Statistics).filter_by(
+                metadata_id=statistic_meta.id
+            ).delete()
+            session.add_all(
+                Statistics.from_stats(
+                    statistic_meta.id,
+                    {
+                        "start": reading.timestamp,
+                        "mean": mean,
+                        "mean_weight": 1,
+                    },
+                )
+                for reading in readings
+                if reading.timestamp is not None
+            )
+
+    await get_instance(hass).async_add_executor_job(write_statistics)
+
+
+async def test_reprocess_reloads_recorder_prices_without_calling_provider(
+    hass: HomeAssistant,
+) -> None:
+    """Reprocessing reads updated hourly prices from Recorder for stored usage."""
+    await hass.async_start()
+    async_initialize_recorder(hass)
+    hass.config.components.remove("recorder")
+    assert await async_setup_component(hass, "recorder", {})
+    hass.config.time_zone = "Europe/Madrid"
+    timezone = ZoneInfo(hass.config.time_zone)
+    today = datetime.now(timezone).date()
+    readings = [
+        reading
+        for day_offset in range(today.day - 1)
+        for reading in _readings_for_day(
+            today.replace(day=1) + timedelta(days=day_offset), timezone
+        )
+    ]
+    initial_cost = Decimal(len(readings)) * Decimal("0.10")
+    updated_cost = Decimal(len(readings)) * Decimal("0.20")
+    await _write_price_statistics(hass, readings, 0.10)
+
+    entry = ConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_USERNAME: "test-user",
+            CONF_PASSWORD: "test-password",
+            CONF_CUPS: "ES0000000000000000AA",
+            CONF_DISTRIBUTOR_CODE: "1234",
+            CONF_POINT_TYPE: 1,
+        },
+        options={OPT_ENERGY_PRICE_ENTITY: STATISTIC_ID},
+        source=SOURCE_USER,
+        title="Synthetic supply",
+        unique_id="synthetic-supply",
+        version=1,
+        minor_version=1,
+        discovery_keys={},
+        subentries_data=(),
+    )
+    coordinator = EnergyDataCoordinator(
+        hass,
+        entry,
+        client=object(),
+        cnmc_client=object(),
+        timezone=timezone,
+    )
+    initial_data = EnergyData(
+        supply=coordinator.supply,
+        contracts=(),
+        consumption=tuple(readings),
+        maximum_demand=(),
+        last_synced=datetime.now(timezone),
+        energy_cost=calculate_energy_cost_summary(
+            readings, {}, today, timezone, configured=False
+        ),
+        tariff_cost=calculate_tariff_cost_summary(
+            readings, {}, today, timezone, configured_entities={}
+        ),
+    )
+    coordinator.async_set_updated_data(initial_data)
+
+    await coordinator.async_reprocess_statistics()
+
+    assert coordinator.data is not None
+    assert coordinator.data.energy_cost.month_complete_days_eur == initial_cost
+    assert coordinator.data.tariff_cost.month_complete_days_eur == initial_cost
+
+    await _write_price_statistics(hass, readings, 0.20)
+    await coordinator.async_reprocess_statistics()
+
+    assert coordinator.data is not None
+    assert coordinator.data.energy_cost.month_complete_days_eur == updated_cost
+    assert coordinator.data.tariff_cost.month_complete_days_eur == updated_cost
