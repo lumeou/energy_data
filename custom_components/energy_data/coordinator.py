@@ -5,17 +5,18 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
     StatisticMeanType,
     StatisticMetaData,
 )
 from homeassistant.components.recorder.statistics import async_add_external_statistics
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import CURRENCY_EURO, UnitOfEnergy
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -56,8 +57,14 @@ from .costs.history import (
     calculate_energy_cost_summary,
     calculate_tariff_cost_summary,
 )
+from .costs.history_series import (
+    HistoryGranularity,
+    TariffCostHistory,
+    calculate_tariff_cost_history,
+)
 from .costs.tariff_profiles import (
     DEFAULT_TARIFF_PROFILE_ID,
+    ConfiguredTariffProfile,
     parse_configured_tariff_profiles,
 )
 from .models import (
@@ -80,6 +87,20 @@ _LOGGER = logging.getLogger(__name__)
 _STORE_KEY = "electricity_data"
 
 
+def _profile_configured_entities(profile: ConfiguredTariffProfile) -> dict[str, str]:
+    """Include the profile's separately configured additional charges."""
+    entities = profile.configured_entities
+    for charge in profile.additional_charges:
+        entities[f"additional_charge:{charge.charge_id}"] = charge.entity_id
+    return entities
+
+
+def _tariff_cost_statistic_id(supply_id: str, profile_id: str) -> str:
+    """Build an opaque, stable Recorder statistic ID for one tariff profile."""
+    profile_hash = hashlib.sha256(profile_id.encode()).hexdigest()[:12]
+    return f"{DOMAIN}:{supply_id}_{profile_hash}_tariff_cost"
+
+
 def _entry_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
     """Create the local history store for one config entry."""
     return Store(hass, STORE_VERSION, f"{DOMAIN}_{entry_id}_{_STORE_KEY}")
@@ -97,6 +118,16 @@ class TariffProfileCost:
     profile_id: str
     name: str
     summary: TariffCostSummary
+
+
+@dataclass(frozen=True, slots=True)
+class TariffProfileHistory:
+    """Historical rows associated with one configured tariff profile."""
+
+    profile_id: str
+    name: str
+    statistic_id: str
+    history: TariffCostHistory
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +320,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             energy_cost,
             tariff_cost,
             tariff_profile_costs,
-        ) = await self._async_cost_summaries(merged_readings, now)
+        ) = await self._async_cost_summaries(
+            merged_readings,
+            now,
+            statistics_start=(date.min if self.data is None else consumption_start),
+        )
         data = EnergyData(
             supply=self.supply,
             contracts=tuple(contracts),
@@ -311,6 +346,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self,
         readings: list[ConsumptionReading],
         now: datetime,
+        *,
+        statistics_start: date | None = None,
     ) -> tuple[
         EnergyCostSummary,
         TariffCostSummary,
@@ -320,11 +357,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         entities_by_profile: dict[str, dict[str, str]] = {}
         all_entity_ids: set[str] = set()
         for profile in self.tariff_profiles:
-            configured_entities = profile.configured_entities
-            for charge in profile.additional_charges:
-                configured_entities[f"additional_charge:{charge.charge_id}"] = (
-                    charge.entity_id
-                )
+            configured_entities = _profile_configured_entities(profile)
             entities_by_profile[profile.profile_id] = configured_entities
             all_entity_ids.update(configured_entities.values())
         hourly_values = await async_get_hourly_entity_values(
@@ -360,6 +393,27 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     else False
                 ),
             )
+            if statistics_start is not None and readings:
+                history = calculate_tariff_cost_history(
+                    readings,
+                    hourly_values,
+                    self.timezone,
+                    configured_entities=entities_by_profile[profile.profile_id],
+                    additional_charges=profile.additional_charges,
+                    legacy_power_rates_configured=(
+                        self._legacy_power_rates_configured
+                        if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
+                        else False
+                    ),
+                    granularity="monthly",
+                    start_date=min(item.local_date for item in readings),
+                    end_date=max(item.local_date for item in readings),
+                )
+                self._import_tariff_cost_statistics(
+                    profile,
+                    history.complete_hourly_costs,
+                    statistics_start,
+                )
             if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID:
                 tariff_cost = summary
             else:
@@ -369,6 +423,150 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         if tariff_cost is None:
             raise ValueError("The default tariff profile is missing")
         return energy_cost, tariff_cost, tuple(profile_costs)
+
+    async def async_get_tariff_history(
+        self,
+        granularity: HistoryGranularity,
+        start_date: date | None,
+        end_date: date | None,
+        profile_id: str | None,
+    ) -> tuple[date | None, date | None, tuple[TariffProfileHistory, ...]]:
+        """Return historical cost rows for selected configured profiles."""
+        if self.data is None:
+            raise UpdateFailed("No electricity history is loaded")
+        readings = list(self.data.consumption)
+        resolved_start: date | None
+        resolved_end: date | None
+        if readings:
+            resolved_start = start_date or min(item.local_date for item in readings)
+            resolved_end = end_date or max(item.local_date for item in readings)
+        else:
+            resolved_start = start_date
+            resolved_end = end_date
+        if (
+            resolved_start is not None
+            and resolved_end is not None
+            and resolved_start > resolved_end
+        ):
+            raise ValueError("start_date must be on or before end_date")
+        selected_readings = [
+            item
+            for item in readings
+            if resolved_start is not None
+            and resolved_end is not None
+            and resolved_start <= item.local_date <= resolved_end
+        ]
+
+        selected_profiles = tuple(
+            profile
+            for profile in self.tariff_profiles
+            if profile_id is None or profile.profile_id == profile_id
+        )
+        if profile_id is not None and not selected_profiles:
+            raise KeyError(f"No tariff profile exists for {profile_id}")
+        if resolved_start is None or resolved_end is None:
+            return resolved_start, resolved_end, tuple(
+                TariffProfileHistory(
+                    profile.profile_id,
+                    profile.name,
+                    _tariff_cost_statistic_id(self.supply_id, profile.profile_id),
+                    TariffCostHistory((), ()),
+                )
+                for profile in selected_profiles
+            )
+
+        entities_by_profile = {
+            profile.profile_id: _profile_configured_entities(profile)
+            for profile in selected_profiles
+        }
+        entity_ids = {
+            entity_id
+            for entities in entities_by_profile.values()
+            for entity_id in entities.values()
+        }
+        hourly_values = await async_get_hourly_entity_values(
+            self.hass, entity_ids, selected_readings
+        )
+        profile_histories = tuple(
+            TariffProfileHistory(
+                profile.profile_id,
+                profile.name,
+                _tariff_cost_statistic_id(self.supply_id, profile.profile_id),
+                calculate_tariff_cost_history(
+                    selected_readings,
+                    hourly_values,
+                    self.timezone,
+                    configured_entities=entities_by_profile[profile.profile_id],
+                    additional_charges=profile.additional_charges,
+                    legacy_power_rates_configured=(
+                        self._legacy_power_rates_configured
+                        if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
+                        else False
+                    ),
+                    granularity=granularity,
+                    start_date=resolved_start,
+                    end_date=resolved_end,
+                ),
+            )
+            for profile in selected_profiles
+        )
+        return resolved_start, resolved_end, profile_histories
+
+    def _import_tariff_cost_statistics(
+        self,
+        profile: ConfiguredTariffProfile,
+        hourly_costs: tuple[tuple[datetime, Decimal], ...],
+        start_date: date,
+    ) -> None:
+        """Import covered hourly costs as long-term statistics for one profile."""
+        statistic_id = _tariff_cost_statistic_id(self.supply_id, profile.profile_id)
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name=f"{profile.name} estimated cost",
+            source=DOMAIN,
+            statistic_id=statistic_id,
+            unit_class=None,
+            unit_of_measurement=CURRENCY_EURO,
+        )
+        import_start = (
+            date.min if start_date == date.min else start_date - SYNC_OVERLAP
+        )
+        start_time = (
+            datetime.min.replace(tzinfo=UTC)
+            if import_start == date.min
+            else datetime.combine(
+                import_start, time.min, tzinfo=self.timezone
+            ).astimezone(UTC)
+        )
+        end_time = datetime.now(UTC)
+        if start_time >= end_time:
+            return
+        get_instance(self.hass).async_clear_statistics(
+            [statistic_id],
+            start_time=start_time,
+            end_time=end_time,
+        )
+        cumulative = Decimal(0)
+        statistics: list[StatisticData] = []
+        for timestamp, amount in sorted(
+            hourly_costs, key=lambda item: item[0].timestamp()
+        ):
+            cumulative += amount
+            if timestamp.astimezone(self.timezone).date() < import_start:
+                continue
+            start = timestamp.astimezone(UTC).replace(
+                minute=0, second=0, microsecond=0
+            )
+            statistics.append(
+                StatisticData(
+                    start=start,
+                    state=float(amount),
+                    sum=float(cumulative),
+                )
+            )
+        if statistics:
+            async_add_external_statistics(self.hass, metadata, statistics)
 
     def _sync_start_date(self, today: date, cursor_key: str) -> date:
         """Choose a resource-specific full-history start or correction overlap."""
@@ -720,6 +918,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         ) = await self._async_cost_summaries(
             list(self.data.consumption),
             datetime.now(self.timezone),
+            statistics_start=date.min,
         )
         data = replace(
             self.data,

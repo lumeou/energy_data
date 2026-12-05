@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -83,6 +84,9 @@ class TariffCostSummary:
     cutoff_date: date | None
     configured: bool
     price_history_available: bool
+    daily_costs: tuple[tuple[date, Decimal | None], ...] = ()
+    hourly_costs: tuple[tuple[datetime, Decimal | None], ...] = ()
+    complete_hourly_costs: tuple[tuple[datetime, Decimal], ...] = ()
 
     @property
     def coverage_state(self) -> str:
@@ -199,6 +203,14 @@ def calculate_energy_cost_summary(
         if (
             len(day_readings) == expected_hours
             and len(valid_readings) == expected_hours
+            and len(
+                {
+                    int(item.timestamp.timestamp())
+                    for item in valid_readings
+                    if item.timestamp is not None
+                }
+            )
+            == expected_hours
             and len(costs) == expected_hours
         ):
             expected_costs[day] = sum(costs, Decimal(0))
@@ -250,13 +262,56 @@ def calculate_tariff_cost_summary(
     configured_entities: Mapping[str, str],
     additional_charges: tuple[ConfiguredAdditionalCharge, ...] = (),
     legacy_power_rates_configured: bool = False,
+    period_start: date | None = None,
+    period_end: date | None = None,
 ) -> TariffCostSummary:
     """Calculate configured costs; absent charge history means not applicable."""
-    elapsed_days = local_today.day - 1
-    days_in_month = project_calendar_month({}, local_today).days_in_month
+    if (period_start is None) != (period_end is None):
+        raise ValueError("period_start and period_end must be provided together")
+    if period_start is None:
+        target_month = local_today.replace(day=1)
+        period_days = tuple(
+            local_today.replace(day=day_number)
+            for day_number in range(1, local_today.day)
+        )
+    else:
+        assert period_end is not None
+        last_period_day = period_end - timedelta(days=1)
+        if (
+            period_end <= period_start
+            or period_start.year != last_period_day.year
+            or period_start.month != last_period_day.month
+        ):
+            raise ValueError("The requested tariff period must fit within one month")
+        target_month = period_start.replace(day=1)
+        period_days = tuple(
+            period_start + timedelta(days=offset)
+            for offset in range((period_end - period_start).days)
+        )
+    elapsed_days = len(period_days)
+    days_in_month = calendar.monthrange(target_month.year, target_month.month)[1]
     price_entity_id = configured_entities.get("energy_price")
+    period_start_timestamp = (
+        datetime.combine(period_days[0], time.min, tzinfo=timezone).astimezone(UTC)
+        if period_days
+        else None
+    )
+    period_end_timestamp = (
+        datetime.combine(
+            period_days[-1] + timedelta(days=1), time.min, tzinfo=timezone
+        ).astimezone(UTC)
+        if period_days
+        else None
+    )
     price_history_available = bool(
-        price_entity_id and hourly_values.get(price_entity_id)
+        price_entity_id
+        and period_start_timestamp is not None
+        and period_end_timestamp is not None
+        and any(
+            period_start_timestamp.timestamp() <= timestamp
+            < period_end_timestamp.timestamp()
+            for timestamp in hourly_values.get(price_entity_id, {})
+        )
     )
     if (
         not configured_entities
@@ -280,9 +335,10 @@ def calculate_tariff_cost_summary(
             days_in_month=days_in_month,
             uncovered_hours=0,
             is_partial=elapsed_days > 0,
-            cutoff_date=local_today - timedelta(days=1) if elapsed_days else None,
+            cutoff_date=period_days[-1] if period_days else None,
             configured=False,
             price_history_available=False,
+            daily_costs=tuple((day, None) for day in period_days),
         )
 
     required_components: set[CostComponent] = set()
@@ -419,20 +475,18 @@ def calculate_tariff_cost_summary(
         )
         return result.total_eur, result
 
+    included_days = set(period_days)
     month_readings: dict[date, list[ConsumptionReading]] = defaultdict(list)
     for reading in readings:
-        if (
-            reading.local_date.year == local_today.year
-            and reading.local_date.month == local_today.month
-            and reading.local_date.day <= elapsed_days
-        ):
+        if reading.local_date in included_days:
             month_readings[reading.local_date].append(reading)
 
     daily_totals: dict[date, Decimal | None] = {}
     daily_components: dict[date, dict[str, Decimal]] = {}
+    hourly_costs: list[tuple[datetime, Decimal | None]] = []
+    complete_hourly_costs: list[tuple[datetime, Decimal]] = []
     uncovered_hours = 0
-    for day_number in range(1, elapsed_days + 1):
-        day = local_today.replace(day=day_number)
+    for day in period_days:
         day_start = datetime.combine(day, time.min, tzinfo=timezone)
         next_day_start = datetime.combine(
             day + timedelta(days=1), time.min, tzinfo=timezone
@@ -449,17 +503,29 @@ def calculate_tariff_cost_summary(
             for reading in day_readings
             if reading.is_real and reading.timestamp is not None
         ]
-        results = [
-            result
+        reading_results = [
+            (reading, result)
             for reading in valid_readings
             if (result := hourly_cost(reading)[1]) is not None
         ]
+        for reading, result in reading_results:
+            assert reading.timestamp is not None
+            hourly_costs.append((reading.timestamp, result.total_eur))
+        results = [result for _, result in reading_results]
         complete_results = [
             result for result in results if result.total_eur is not None
         ]
         if (
             len(day_readings) == expected_hours
             and len(valid_readings) == expected_hours
+            and len(
+                {
+                    int(reading.timestamp.timestamp())
+                    for reading in valid_readings
+                    if reading.timestamp is not None
+                }
+            )
+            == expected_hours
             and len(complete_results) == expected_hours
         ):
             daily_totals[day] = sum(
@@ -469,6 +535,11 @@ def calculate_tariff_cost_summary(
                     if result.total_eur is not None
                 ),
                 Decimal(0),
+            )
+            complete_hourly_costs.extend(
+                (reading.timestamp, result.total_eur)
+                for reading, result in reading_results
+                if reading.timestamp is not None and result.total_eur is not None
             )
             daily_components[day] = {
                 "energy": sum(
@@ -530,9 +601,21 @@ def calculate_tariff_cost_summary(
             daily_totals[day] = None
             uncovered_hours += max(expected_hours - len(complete_results), 1)
 
-    projection = project_calendar_month(
-        daily_totals, local_today, elapsed_days=elapsed_days
-    )
+    if period_start is None:
+        projection = project_calendar_month(
+            daily_totals, local_today, elapsed_days=elapsed_days
+        )
+        covered_days = projection.covered_days
+        accumulated_cost = projection.accumulated_eur
+        projected_cost = projection.projected_eur
+        is_partial = projection.is_partial
+    else:
+        covered_days = sum(cost is not None for cost in daily_totals.values())
+        accumulated_cost = sum(
+            (cost for cost in daily_totals.values() if cost is not None), Decimal(0)
+        )
+        projected_cost = None
+        is_partial = covered_days < elapsed_days
     latest = max(
         readings,
         key=lambda item: (
@@ -570,9 +653,9 @@ def calculate_tariff_cost_summary(
     return TariffCostSummary(
         latest_hour_eur=latest_cost,
         month_complete_days_eur=(
-            projection.accumulated_eur if projection.covered_days else None
+            accumulated_cost if covered_days else None
         ),
-        projected_month_eur=projection.projected_eur,
+        projected_month_eur=projected_cost,
         month_energy_eur=month_component(
             "energy", "energy_price" in configured_entities
         ),
@@ -594,12 +677,19 @@ def calculate_tariff_cost_summary(
             "taxes",
             any(key in configured_entities for key in ("electricity_tax", "vat")),
         ),
-        covered_days=projection.covered_days,
-        elapsed_days=projection.elapsed_days,
-        days_in_month=projection.days_in_month,
+        covered_days=covered_days,
+        elapsed_days=elapsed_days,
+        days_in_month=days_in_month,
         uncovered_hours=uncovered_hours,
-        is_partial=projection.is_partial,
-        cutoff_date=local_today - timedelta(days=1) if elapsed_days else None,
+        is_partial=is_partial,
+        cutoff_date=period_days[-1] if period_days else None,
         configured=True,
         price_history_available=price_history_available,
+        daily_costs=tuple((day, daily_totals[day]) for day in period_days),
+        hourly_costs=tuple(
+            sorted(hourly_costs, key=lambda item: item[0].timestamp())
+        ),
+        complete_hourly_costs=tuple(
+            sorted(complete_hourly_costs, key=lambda item: item[0].timestamp())
+        ),
     )

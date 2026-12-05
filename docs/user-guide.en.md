@@ -104,11 +104,24 @@ The integration creates sensors for available consumption, export, generation,
 self-consumption, maximum demand, data quality, synchronization time and
 monthly cost summaries. Tariff-cost sensors are exposed per profile and their
 names include the profile; additional profiles also get their own entities
-for each charge. The full historical cost series/table is still pending. A
-synchronize button requests a provider update. A reprocess button recalculates
-statistics from locally stored readings and Recorder prices without contacting
-Datadis. If an action fails, Home Assistant reports the error instead of
-treating it as successful.
+for each charge. Hourly cost statistics are also imported into Recorder for
+each profile when the day has complete coverage.
+
+The `energy_data.get_historical_costs` response action returns rows at hourly,
+daily or monthly granularity and can be used in an automation with a
+`response_variable`. Select the config entry and profile in the action. Hourly
+queries require both `start_date` and `end_date`; these are inclusive local
+dates. Daily and monthly queries without dates cover all available local
+history. Each profile includes its Recorder `statistic_id` and rows with
+consumption, cost and coverage. Use the imported statistic ID with Home
+Assistant's built-in statistics cards. If coverage is incomplete, total
+`cost_eur` is `null`; `complete_days_cost_eur` is only the subtotal for
+complete days and must not be treated as the period total.
+
+A synchronize button requests a provider update. A reprocess button
+recalculates statistics from locally stored readings and Recorder prices
+without contacting Datadis. If an action fails, Home Assistant reports the
+error instead of treating it as successful.
 
 Only readings labelled as measured and with an unambiguous timestamp are
 imported into the measured long-term statistics. Estimated readings and

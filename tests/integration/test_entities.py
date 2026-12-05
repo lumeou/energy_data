@@ -168,6 +168,9 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
         ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
+        ),
     ):
         await hass.config_entries.async_add(entry)
 
@@ -286,6 +289,9 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
         ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
+        ),
     ):
         assert await hass.config_entries.async_reload(entry.entry_id)
 
@@ -353,6 +359,9 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
         ),
     ):
         await hass.config_entries.async_add(entry)

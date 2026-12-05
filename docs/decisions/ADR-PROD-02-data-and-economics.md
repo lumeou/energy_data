@@ -86,7 +86,7 @@ histórica completa expuesta para graficar.
 
 - El trabajo se desglosa en
   [ARC-06, TAR-06 e HIST-01](../project/roadmap.md); ARC-06 está completada y
-  TAR-06 está completada; HIST-01 sigue pendiente.
+  TAR-06 e HIST-01 están completadas.
 - El alcance de backfill se limita a todo lo almacenado y al máximo intervalo
   que permita cada proveedor. Para Datadis, la implementación actual usa una
   ventana de dos años observada; la API es privada y esa ventana no constituye
@@ -94,10 +94,13 @@ histórica completa expuesta para graficar.
 - TAR-06 implementa perfiles nombrados con sensores y cargos independientes,
   manteniendo el perfil principal compatible con las opciones e identidades
   tarifarias anteriores. Cada perfil se calcula desde el histórico de Recorder
-  y se expone mediante entidades de resumen mensual. La serie económica
-  completa por período para todo el histórico aún requiere HIST-01.
-- La guía de usuario describe únicamente estas entidades mensuales actuales;
-  no debe presentar como disponible la serie completa pendiente.
+  y se expone mediante entidades de resumen mensual. HIST-01 añade consultas
+  históricas horarias, diarias y mensuales por perfil, con cobertura explícita,
+  una acción con respuesta y estadísticas horarias de Recorder para costes
+  completos.
+- Las guías de usuario documentan la acción histórica, la selección de perfil,
+  las fechas locales inclusivas y cómo interpretar períodos sin cobertura
+  completa.
 - La configuración selecciona qué sensores forman cada perfil; el histórico
   de cada entidad determina sus valores temporales. La regla de que
   ausencia/cero en el sensor de un cargo adicional significa que no aplica en

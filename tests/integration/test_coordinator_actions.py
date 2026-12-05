@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -32,6 +32,8 @@ from custom_components.energy_data.const import (
     OPT_ADDITIONAL_CHARGES,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
+    OPT_ENERGY_PRICE_ENTITY,
+    OPT_TARIFF_PROFILES,
 )
 from custom_components.energy_data.coordinator import (
     EnergyData,
@@ -344,3 +346,73 @@ async def test_statistics_import_skips_unusable_and_out_of_overlap_readings(
         coordinator._import_consumption_statistics(coordinator.data, date(2026, 1, 5))
 
     add_statistics.assert_not_called()
+
+
+async def test_tariff_statistics_imports_complete_hourly_costs_per_profile(
+    hass: HomeAssistant,
+) -> None:
+    """Each profile publishes stable hourly cost totals from complete days."""
+    day = date(2026, 12, 1)
+    start = datetime.combine(day, datetime.min.time(), tzinfo=_TIMEZONE).astimezone(UTC)
+    readings = []
+    for hour in range(24):
+        timestamp = start + timedelta(hours=hour)
+        local_time = timestamp.astimezone(_TIMEZONE)
+        readings.append(
+            ConsumptionReading(
+                timestamp=timestamp,
+                local_date=day,
+                local_time=local_time.strftime("%H:%M"),
+                consumption_kwh=Decimal("1"),
+                measurement_quality="measured",
+            )
+        )
+    timestamps = [int(reading.timestamp.timestamp()) for reading in readings]
+    coordinator = _coordinator(
+        hass,
+        options={
+            OPT_ENERGY_PRICE_ENTITY: "sensor.default_price",
+            OPT_TARIFF_PROFILES: [
+                {
+                    "id": "market",
+                    "name": "Market",
+                    OPT_ENERGY_PRICE_ENTITY: "sensor.market_price",
+                }
+            ],
+        },
+    )
+    hourly_values = {
+        entity: dict.fromkeys(timestamps, Decimal("0.10"))
+        for entity in ("sensor.default_price", "sensor.market_price")
+    }
+    recorder = SimpleNamespace(async_clear_statistics=Mock())
+
+    with (
+        patch(
+            "custom_components.energy_data.coordinator.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
+            new=AsyncMock(return_value=hourly_values),
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.async_add_external_statistics"
+        ) as add_statistics,
+    ):
+        await coordinator._async_cost_summaries(
+            readings,
+            datetime(2026, 12, 2, tzinfo=_TIMEZONE),
+            statistics_start=date.min,
+        )
+
+    assert add_statistics.call_count == 2
+    assert recorder.async_clear_statistics.call_count == 2
+    for call_args, _ in add_statistics.call_args_list:
+        _, metadata, statistics = call_args
+        assert metadata["statistic_id"].startswith(f"{DOMAIN}:")
+        assert metadata["statistic_id"].endswith("_tariff_cost")
+        assert metadata["has_sum"] is True
+        assert metadata["unit_of_measurement"] == "€"
+        assert len(statistics) == 24
+        assert statistics[-1]["sum"] == pytest.approx(2.40)

@@ -151,7 +151,11 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
     )
     await coordinator._async_setup()
 
-    with pytest.raises(UpdateFailed, match="Provider rate limit reached"):
+    with (
+        patch.object(coordinator, "_import_consumption_statistics"),
+        patch.object(coordinator, "_import_tariff_cost_statistics"),
+        pytest.raises(UpdateFailed, match="Provider rate limit reached"),
+    ):
         await coordinator._async_update_data()
     assert coordinator._stored is not None
     assert coordinator._stored["contracts_synced"] is True
@@ -168,7 +172,10 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
         timezone=timezone,
     )
     await resumed_coordinator._async_setup()
-    with patch.object(resumed_coordinator, "_import_consumption_statistics"):
+    with (
+        patch.object(resumed_coordinator, "_import_consumption_statistics"),
+        patch.object(resumed_coordinator, "_import_tariff_cost_statistics"),
+    ):
         data = await resumed_coordinator._async_update_data()
 
     earliest = oldest_supported_month(today)

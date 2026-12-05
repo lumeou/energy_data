@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+import pytest
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.db_schema import Statistics, StatisticsMeta
 from homeassistant.components.recorder.models import (
@@ -110,6 +112,33 @@ async def _write_price_statistics(
     await get_instance(hass).async_add_executor_job(write_statistics)
 
 
+async def _read_imported_cost_statistics(
+    hass: HomeAssistant, statistic_id: str
+) -> tuple[int, float | None]:
+    """Read imported hourly cost rows after the Recorder queue completes."""
+
+    def read_statistics() -> tuple[int, float | None]:
+        with session_scope(hass=hass) as session:
+            statistic_meta = (
+                session.query(StatisticsMeta)
+                .filter_by(statistic_id=statistic_id)
+                .one_or_none()
+            )
+            if statistic_meta is None:
+                return 0, None
+            rows = (
+                session.query(Statistics)
+                .filter_by(metadata_id=statistic_meta.id)
+                .order_by(Statistics.start)
+                .all()
+            )
+            return len(rows), rows[-1].sum if rows else None
+
+    recorder = get_instance(hass)
+    await recorder.async_block_till_done()
+    return await recorder.async_add_executor_job(read_statistics)
+
+
 async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     hass: HomeAssistant,
 ) -> None:
@@ -200,6 +229,26 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
         coordinator.data.tariff_cost_for_profile("market-offer").month_complete_days_eur
         == initial_market_cost
     )
+    default_statistic_id = (
+        f"{DOMAIN}:{coordinator.supply_id}_"
+        f"{hashlib.sha256(b'default').hexdigest()[:12]}_tariff_cost"
+    )
+    market_statistic_id = (
+        f"{DOMAIN}:{coordinator.supply_id}_"
+        f"{hashlib.sha256(b'market-offer').hexdigest()[:12]}_tariff_cost"
+    )
+    default_count, default_sum = await _read_imported_cost_statistics(
+        hass, default_statistic_id
+    )
+    market_count, market_sum = await _read_imported_cost_statistics(
+        hass, market_statistic_id
+    )
+    assert default_count == market_count == len(readings)
+    if readings:
+        assert default_sum == pytest.approx(float(initial_cost))
+        assert market_sum == pytest.approx(float(initial_market_cost))
+    else:
+        assert default_sum is market_sum is None
 
     await _write_price_statistics(hass, readings, 0.20)
     await _write_price_statistics(
@@ -214,3 +263,10 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
         coordinator.data.tariff_cost_for_profile("market-offer").month_complete_days_eur
         == updated_market_cost
     )
+    _, default_sum = await _read_imported_cost_statistics(hass, default_statistic_id)
+    _, market_sum = await _read_imported_cost_statistics(hass, market_statistic_id)
+    if readings:
+        assert default_sum == pytest.approx(float(updated_cost))
+        assert market_sum == pytest.approx(float(updated_market_cost))
+    else:
+        assert default_sum is market_sum is None

@@ -195,6 +195,48 @@
       "invalid_extra_charge": "El cargo seleccionado ya no está disponible."
     }
   },
+  "services": {
+    "get_historical_costs": {
+      "name": "Consultar costes tarifarios históricos",
+      "description": "Devuelve el consumo y coste tarifario del histórico local para cada perfil configurado. Las consultas horarias requieren ambas fechas. Las consultas diarias y mensuales abarcan por defecto todo el histórico local. Los importes incompletos son null; complete_days_cost_eur es el subtotal de días con cobertura completa.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Suministro de Energy Data",
+          "description": "Suministro configurado que se consultará."
+        },
+        "period": {
+          "name": "Granularidad",
+          "description": "Devuelve filas horarias, diarias o por mes natural."
+        },
+        "start_date": {
+          "name": "Fecha de inicio",
+          "description": "Fecha local inclusiva en formato YYYY-MM-DD."
+        },
+        "end_date": {
+          "name": "Fecha de fin",
+          "description": "Fecha local inclusiva en formato YYYY-MM-DD."
+        },
+        "profile_id": {
+          "name": "ID del perfil tarifario",
+          "description": "ID estable opcional; si se omite, devuelve todos los perfiles."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_date": {
+      "message": "{field} debe ser una fecha válida con formato YYYY-MM-DD."
+    },
+    "invalid_date_range": {
+      "message": "La fecha de inicio debe ser anterior o igual a la fecha de fin."
+    },
+    "hourly_range_required": {
+      "message": "Las consultas horarias requieren fecha de inicio y fecha de fin."
+    },
+    "invalid_profile": {
+      "message": "El perfil tarifario seleccionado no existe."
+    }
+  },
   "entity": {
     "sensor": {
       "latest_consumption": {

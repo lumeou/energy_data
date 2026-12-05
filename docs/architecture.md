@@ -158,15 +158,24 @@ propaga el fallo como error de acción; los botones se serializan con
 Las lecturas medidas y con timestamp inequívoco se publican como estadísticas
 externas de consumo. Las estimadas no se mezclan en la serie medida. Las horas
 locales ambiguas o no resueltas se conservan en la historia local, pero no se
-fuerza su conversión en un instante.
+fuerza su conversión en un instante. Los costes horarios completos se publican
+como estadísticas acumulativas independientes por perfil tarifario. Al
+recalcular se limpia primero el intervalo correspondiente de Recorder para
+evitar conservar puntos obsoletos cuando cambian precios o configuración.
 
 El cálculo actual consulta medias horarias de todas las entidades seleccionadas
 en Recorder en una sola operación compartida; no usa su estado actual como
 sustituto histórico. Las reglas de costes se mantienen en módulos de dominio
 sin peticiones de red. Se calculan resúmenes/proyecciones del mes actual para
 cada perfil nombrado y sus cargos; un cero registrado es dato válido, pero un
-valor requerido ausente deja cobertura incompleta. La serie económica por
-período para todo el histórico sigue pendiente. Véanse
+valor requerido ausente deja cobertura incompleta. El módulo
+`costs/history_series.py` agrupa los costes históricos horarios en filas
+horarias, diarias o mensuales. La acción con respuesta
+`energy_data.get_historical_costs` consulta esa serie desde Recorder, publica
+el `statistic_id` por perfil y devuelve métricas y cobertura para tablas o
+automatizaciones. Las fechas horarias son obligatorias; las granularidades
+diaria y mensual consultan todo el histórico local por defecto. Un período
+incompleto no presenta el subtotal de días completos como importe total. Véanse
 [ADR-ECON-01](decisions/ADR-ECON-01-market-tariff-calculation.md),
 [ADR-DATA-02](decisions/ADR-DATA-02-time-and-data-quality.md) y
 [ADR-PROD-02](decisions/ADR-PROD-02-data-and-economics.md).

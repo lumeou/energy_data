@@ -38,15 +38,16 @@ reanudar las validaciones live bloqueadas.
 
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
-| 1 | HIST-01 | Pendiente | Calcular y exponer importes y métricas por período para todo el histórico local y para cada perfil configurado, con cobertura explícita y resultados aptos para gráficas/tablas; depende de TAR-06. |
+| 1 | HIST-01 | Hecho | Exponer costes y métricas horarios, diarios y mensuales por perfil sobre el histórico local; cobertura explícita, acción con respuesta y estadísticas de Recorder. Depende de TAR-06. |
 | 2 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
 | 3 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
 
 La cola contiene la ruta local prioritaria y los gates externos, no un
 historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
 en las tablas siguientes; no iniciar validaciones live mientras siga vigente
-el bloqueo indicado en GATE-DATADIS. La siguiente tarea local elegible es
-HIST-01; ARC-06 y TAR-06 ya están completadas.
+el bloqueo indicado en GATE-DATADIS. HIST-01, ARC-06 y TAR-06 están
+completadas. No queda una tarea local elegible en esta cola; los siguientes
+elementos requieren resolver sus gates externos.
 
 ## Revisión de Home Assistant Integration Quality Scale
 
@@ -210,7 +211,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | UX-04 | Hecho | Cobertura offline de Config Flow, opciones y ciclo de vida; incluye errores de credenciales/conexión, recuperación, actualización de contraseña y retirada aislada por entrada. `config_flow.py` tiene 100% de cobertura. La compatibilidad con el mínimo declarado sigue pendiente de verificación explícita. |
 | UX-05 | Aplazado | Tarjeta Lovelace propia; usar sensores y tarjetas estándar para el MVP. |
 | UX-06 | Pendiente | Decidir si hace falta una plataforma de diagnósticos; si se implementa, validar explícitamente que redacta CUPS, credenciales, tokens y respuestas. |
-| HIST-01 | Pendiente | Calcular y exponer por período, para cada perfil, días, kWh, kWh/día, importe, cent/kWh y €/día sobre todo el histórico local, con cobertura explícita y formato apto para gráficas/tablas. Depende de TAR-06. |
+| HIST-01 | Hecho | Calcular y exponer por perfil historial horario, diario y mensual con días, kWh, kWh/día, importe, cent/kWh y €/día; cobertura explícita, respuesta para tablas/automatizaciones y estadísticas horarias de Recorder. Períodos incompletos no presentan un subtotal como total. Depende de TAR-06. Validado con la suite local. |
 
 ### 4. Integraciones y evidencia externa
 

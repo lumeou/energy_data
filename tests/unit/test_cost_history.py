@@ -579,3 +579,30 @@ def test_configured_export_requires_export_data_to_claim_complete_cost() -> None
     assert summary.month_complete_days_eur is None
     assert summary.coverage_state == "partial"
     assert summary.uncovered_hours == 1
+
+
+def test_duplicate_timestamps_do_not_count_as_complete_hourly_coverage() -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    readings = _readings_for_day(date(2026, 12, 1), timezone, 24)
+    readings[-1] = replace(readings[-1], timestamp=readings[0].timestamp)
+    prices = {
+        int(item.timestamp.timestamp()): Decimal("0.10")
+        for item in readings
+        if item.timestamp is not None
+    }
+
+    energy = calculate_energy_cost_summary(
+        readings, prices, date(2026, 12, 2), timezone, configured=True
+    )
+    tariff = calculate_tariff_cost_summary(
+        readings,
+        {"sensor.energy": prices},
+        date(2026, 12, 2),
+        timezone,
+        configured_entities={"energy_price": "sensor.energy"},
+    )
+
+    assert energy.covered_days == 0
+    assert energy.is_partial
+    assert tariff.covered_days == 0
+    assert tariff.is_partial

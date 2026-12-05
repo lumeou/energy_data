@@ -195,6 +195,48 @@
       "invalid_extra_charge": "The selected charge is no longer available."
     }
   },
+  "services": {
+    "get_historical_costs": {
+      "name": "Get historical tariff costs",
+      "description": "Return local historical consumption and tariff costs for each configured profile. Hourly queries require both dates. Daily and monthly queries default to all local history. Incomplete totals are null; complete_days_cost_eur is the subtotal for fully covered days.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Energy Data supply",
+          "description": "The configured supply to query."
+        },
+        "period": {
+          "name": "Granularity",
+          "description": "Return hourly, daily or calendar-month rows."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Inclusive local calendar date in YYYY-MM-DD format."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Inclusive local calendar date in YYYY-MM-DD format."
+        },
+        "profile_id": {
+          "name": "Tariff profile ID",
+          "description": "Optional stable profile ID; omit to return all profiles."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_date": {
+      "message": "{field} must be a valid YYYY-MM-DD date."
+    },
+    "invalid_date_range": {
+      "message": "The start date must be on or before the end date."
+    },
+    "hourly_range_required": {
+      "message": "Hourly queries require both a start date and an end date."
+    },
+    "invalid_profile": {
+      "message": "The selected tariff profile does not exist."
+    }
+  },
   "entity": {
     "sensor": {
       "latest_consumption": {

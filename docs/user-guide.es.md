@@ -108,12 +108,25 @@ La integración crea sensores para consumo, excedentes, generación,
 autoconsumo, demanda máxima, calidad de datos, hora de sincronización y
 resúmenes mensuales de costes. Los sensores de coste tarifario se exponen por
 perfil y su nombre incluye el perfil; los perfiles adicionales reciben
-entidades propias para cada cargo. La tabla/serie de resultados de coste para
-todo el histórico sigue pendiente. El botón de
-sincronización solicita una actualización al proveedor. El botón de reproceso
-recalcula estadísticas con lecturas guardadas localmente e históricos de
-Recorder, sin contactar con Datadis. Si alguna acción falla, Home Assistant
-muestra el error en lugar de tratarla como completada.
+entidades propias para cada cargo. También se importan en Recorder estadísticas
+horarias de coste para cada perfil cuando el día tiene cobertura completa.
+
+La acción de respuesta `energy_data.get_historical_costs` devuelve filas para
+consultas horarias, diarias o mensuales y puede usarse desde una automatización
+con `response_variable`. Selecciona la entrada y el perfil en la acción. Las
+consultas horarias requieren `start_date` y `end_date`; son fechas locales
+inclusivas. Las consultas diarias y mensuales sin fechas abarcan todo el
+histórico local disponible. Cada perfil incluye su `statistic_id` de Recorder
+y filas con consumo, coste y cobertura. Puedes usar ese ID importado en las
+tarjetas estándar de estadísticas de Home Assistant. Si falta cobertura
+completa, el importe total `cost_eur` es `null`; `complete_days_cost_eur` es
+solo el subtotal de días completos y no debe interpretarse como el total del
+período.
+
+El botón de sincronización solicita una actualización al proveedor. El botón
+de reproceso recalcula estadísticas con lecturas guardadas localmente e
+históricos de Recorder, sin contactar con Datadis. Si alguna acción falla,
+Home Assistant muestra el error en lugar de tratarla como completada.
 
 Solo las lecturas marcadas como reales y con un instante inequívoco se
 importan en las estadísticas de largo plazo de datos medidos. Las lecturas
