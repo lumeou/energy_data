@@ -1,4 +1,4 @@
-# ADR 0010: Aplicabilidad histórica de cargos adicionales
+# ADR-ECON-02: Aplicabilidad histórica de cargos adicionales
 
 - **Estado:** aceptada
 - **Registrado:** 2026-12-05
@@ -61,5 +61,8 @@ no aplicaba.
 
 ## Sustitución
 
-Esta decisión aclara el criterio de cobertura de cargos adicionales de ADR
-0004; no sustituye el resto del modelo de cálculo.
+Esta decisión aclara el criterio de cobertura de cargos adicionales de
+ADR-ECON-01; no sustituye el resto del modelo de cálculo. ADR-PROD-02 aclara
+que los cambios temporales de precio y condiciones proceden del historial de
+las entidades seleccionadas, no de un calendario de tarifas administrado por
+Energy Data.

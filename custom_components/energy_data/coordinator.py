@@ -1,4 +1,4 @@
-"""Shared Datadis updates and Recorder statistics import."""
+"""Shared provider updates and Recorder statistics import."""
 
 from __future__ import annotations
 
@@ -29,18 +29,15 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .api.cnmc.exceptions import CNMCError, CNMCIncompleteConsumption
-from .api.datadis.client import oldest_supported_month
-from .api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from .api.provider import (
+    EnergyDataProvider,
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
 )
 from .const import (
-    CONF_CUPS,
-    CONF_DISTRIBUTOR_CODE,
-    CONF_POINT_TYPE,
     DOMAIN,
     LEGACY_OPT_POWER_PRICE_P1_ENTITY,
     LEGACY_OPT_POWER_PRICE_P2_ENTITY,
@@ -68,7 +65,13 @@ from .costs.history import (
     calculate_energy_cost_summary,
     calculate_tariff_cost_summary,
 )
-from .models import ConsumptionReading, Contract, MaximumDemand, Supply
+from .models import (
+    ConsumptionReading,
+    Contract,
+    MaximumDemand,
+    MeasurementQuality,
+    Supply,
+)
 
 if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
@@ -78,8 +81,6 @@ if TYPE_CHECKING:
 
     from .api.cnmc.client import CNMCClient
     from .api.cnmc.models import CNMCBillEstimate
-    from .api.provider import EnergyDataProvider
-
 _LOGGER = logging.getLogger(__name__)
 _STORE_KEY = "electricity_data"
 
@@ -156,7 +157,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self,
         hass: HomeAssistant,
         entry: ConfigEntry[EnergyDataCoordinator],
-        client: EnergyDataProvider,
+        provider: EnergyDataProvider,
+        supply: Supply,
         cnmc_client: CNMCClient,
         timezone: ZoneInfo,
     ) -> None:
@@ -169,14 +171,10 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             update_interval=UPDATE_INTERVAL,
             always_update=False,
         )
-        self.client = client
+        self.provider = provider
         self.cnmc_client = cnmc_client
         self.timezone = timezone
-        self.supply = Supply(
-            cups=entry.data[CONF_CUPS],
-            distributor_code=entry.data[CONF_DISTRIBUTOR_CODE],
-            point_type=entry.data[CONF_POINT_TYPE],
-        )
+        self.supply = supply
         self.supply_id = hashlib.sha256(self.supply.cups.encode()).hexdigest()[:20]
         self._store = _entry_store(hass, entry.entry_id)
         self._stored: dict[str, Any] | None = None
@@ -211,7 +209,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         """Refresh provider data and surface refresh failures to the action."""
         await self.async_request_refresh()
         if not self.last_update_success:
-            raise HomeAssistantError("Unable to synchronize Datadis data")
+            raise HomeAssistantError("Unable to synchronize electricity data")
 
     async def _async_setup(self) -> None:
         """Load the cached history before the first incremental update."""
@@ -229,14 +227,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         try:
             contracts = self._load_contracts()
             if not self._contracts_are_synced():
-                contracts = await self.client.async_get_contracts(self.supply)
+                contracts = await self.provider.async_get_contracts(self.supply)
                 await self._async_persist_partial(contracts=contracts)
 
             consumption_start = self._sync_start_date(
                 today, "consumption_synced_through"
             )
             if consumption_start <= end_date:
-                readings = await self.client.async_get_consumption(
+                readings = await self.provider.async_get_consumption(
                     self.supply, consumption_start, end_date
                 )
                 await self._async_persist_partial(
@@ -248,21 +246,24 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 today, "maximum_demand_synced_through"
             )
             if maximum_demand_start <= end_date:
-                maximum_demand = await self.client.async_get_maximum_demand(
+                maximum_demand = await self.provider.async_get_maximum_demand(
                     self.supply, maximum_demand_start, end_date
                 )
                 await self._async_persist_partial(
                     maximum_demand=maximum_demand,
                     maximum_demand_synced_through=end_date,
                 )
-        except DatadisAuthenticationError as err:
+        except EnergyDataProviderAuthenticationError as err:
             raise ConfigEntryAuthFailed from err
-        except DatadisRateLimitError as err:
-            raise UpdateFailed("Datadis rate limit reached") from err
-        except (DatadisConnectionError, DatadisInvalidResponse) as err:
-            raise UpdateFailed("Unable to update Datadis data") from err
-        except DatadisError as err:
-            raise UpdateFailed("Unable to update Datadis data") from err
+        except EnergyDataProviderRateLimitError as err:
+            raise UpdateFailed("Provider rate limit reached") from err
+        except (
+            EnergyDataProviderConnectionError,
+            EnergyDataProviderInvalidResponseError,
+        ) as err:
+            raise UpdateFailed("Unable to update electricity data") from err
+        except EnergyDataProviderError as err:
+            raise UpdateFailed("Unable to update electricity data") from err
 
         merged_readings = self._load_consumption()
         merged_maximum = self._load_maximum_demand()
@@ -336,7 +337,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
 
     def _sync_start_date(self, today: date, cursor_key: str) -> date:
         """Choose a resource-specific full-history start or correction overlap."""
-        earliest = oldest_supported_month(today)
+        earliest = self.provider.oldest_supported_date(today)
         latest = self._sync_cursor(cursor_key)
         if latest is None:
             if cursor_key == "consumption_synced_through":
@@ -426,7 +427,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 local_date=date.fromisoformat(item["local_date"]),
                 local_time=item["local_time"],
                 consumption_kwh=Decimal(item["consumption_kwh"]),
-                obtain_method=item["obtain_method"],
+                measurement_quality=self._stored_measurement_quality(item),
                 local_occurrence=item.get("local_occurrence", 0),
                 surplus_kwh=Decimal(item["surplus_kwh"])
                 if item["surplus_kwh"] is not None
@@ -441,6 +442,26 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             )
             for item in self._stored.get("consumption", [])
         ]
+
+    @staticmethod
+    def _stored_measurement_quality(item: dict[str, Any]) -> MeasurementQuality:
+        """Read normalized quality, migrating stores written before ARC-06."""
+        quality = item.get("measurement_quality")
+        if quality in ("measured", "estimated", "unknown"):
+            return quality
+        if quality is not None:
+            raise ValueError("Stored consumption quality is invalid")
+
+        obtain_method = item.get("obtain_method")
+        if not isinstance(obtain_method, str):
+            raise ValueError("Stored consumption quality is missing")
+        match obtain_method.casefold():
+            case "real":
+                return "measured"
+            case "estimated":
+                return "estimated"
+            case _:
+                return "unknown"
 
     def _load_maximum_demand(self) -> list[MaximumDemand]:
         """Restore normalized maximum demand from native HA storage."""
@@ -584,7 +605,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     "local_time": item.local_time,
                     "local_occurrence": item.local_occurrence,
                     "consumption_kwh": str(item.consumption_kwh),
-                    "obtain_method": item.obtain_method,
+                    "measurement_quality": item.measurement_quality,
                     "surplus_kwh": str(item.surplus_kwh)
                     if item.surplus_kwh is not None
                     else None,

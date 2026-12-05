@@ -40,7 +40,7 @@ def test_summary_does_not_print_unrecognized_provider_quality_label(
         local_date=date(2026, 1, 1),
         local_time="00:00",
         consumption_kwh=Decimal("1.2"),
-        obtain_method="unexpected-private-label",
+        measurement_quality="unknown",
     )
 
     _summarize_readings([reading], date(2026, 1, 1), date(2026, 1, 2))
@@ -60,7 +60,7 @@ def test_summary_uses_monthly_groups_for_wide_ranges(
         local_date=date(2026, 1, 1),
         local_time="00:00",
         consumption_kwh=Decimal("1.2"),
-        obtain_method="real",
+        measurement_quality="measured",
     )
 
     _summarize_readings(
@@ -169,7 +169,7 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
                     local_date=date(2026, 11, 3),
                     local_time="00:00",
                     consumption_kwh=Decimal("1.2"),
-                    obtain_method="provider-private-label",
+                    measurement_quality="unknown",
                 )
             ]
 

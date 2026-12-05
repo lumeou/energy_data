@@ -1,4 +1,4 @@
-# ADR 0003: Consumir precios ESIOS mediante Home Assistant
+# ADR-INT-03: Consumir precios ESIOS mediante Home Assistant
 
 - **Estado:** aceptada
 - **Fecha:** 2026-12-05

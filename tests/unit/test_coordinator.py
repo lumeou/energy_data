@@ -25,7 +25,7 @@ def _reading(
         local_date=date(2026, 10, 25),
         local_time=local_time,
         consumption_kwh=Decimal("0.5"),
-        obtain_method="Real",
+        measurement_quality="measured",
         local_occurrence=occurrence,
     )
 
@@ -59,13 +59,13 @@ def test_unresolved_dst_row_is_preserved_without_replacement() -> None:
     assert merged == [unresolved]
 
 
-def test_unknown_provider_method_is_not_reported_as_estimated() -> None:
+def test_unknown_provider_quality_is_not_reported_as_estimated() -> None:
     reading = ConsumptionReading(
         timestamp=datetime(2026, 12, 1, tzinfo=UTC),
         local_date=date(2026, 12, 1),
         local_time="01:00",
         consumption_kwh=Decimal("0.5"),
-        obtain_method="Provisional",
+        measurement_quality="unknown",
     )
 
     assert reading.quality == "unknown"
@@ -77,6 +77,9 @@ def _coordinator_with_store(
     coordinator = object.__new__(EnergyDataCoordinator)
     coordinator._stored = stored
     coordinator.timezone = ZoneInfo("Europe/Madrid")
+    coordinator.provider = SimpleNamespace(
+        oldest_supported_date=lambda today: date(today.year - 1, 1, 1)
+    )
     return coordinator
 
 
@@ -93,7 +96,7 @@ def test_provider_store_round_trips_normalized_history() -> None:
         local_date=date(2026, 12, 1),
         local_time="01:00",
         consumption_kwh=Decimal("0.5"),
-        obtain_method="Real",
+        measurement_quality="measured",
         surplus_kwh=Decimal("0.1"),
         generation_kwh=Decimal("0.2"),
         self_consumption_kwh=Decimal("0.3"),
@@ -108,6 +111,17 @@ def test_provider_store_round_trips_normalized_history() -> None:
     assert coordinator._load_contracts() == [contract]
     assert coordinator._load_consumption() == [reading]
     assert coordinator._load_maximum_demand() == [maximum]
+
+
+def test_provider_store_migrates_legacy_obtain_method_quality() -> None:
+    reading = _reading(datetime(2026, 12, 1, tzinfo=UTC), "01:00")
+    serialized = EnergyDataCoordinator._serialize_components([], [reading], [])
+    stored_reading = serialized["consumption"][0]
+    del stored_reading["measurement_quality"]
+    stored_reading["obtain_method"] = "Real"
+    coordinator = _coordinator_with_store(serialized)
+
+    assert coordinator._load_consumption() == [reading]
 
 
 def test_missing_store_loads_as_empty_and_uses_full_history_start() -> None:

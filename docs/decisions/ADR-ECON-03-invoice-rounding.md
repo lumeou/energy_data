@@ -1,4 +1,4 @@
-# ADR 0011: Precisión y redondeo de importes estimados
+# ADR-ECON-03: Precisión y redondeo de importes estimados
 
 - **Estado:** aceptada
 - **Registrado:** 2026-12-05

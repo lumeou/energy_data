@@ -18,8 +18,17 @@ from custom_components.energy_data.api.datadis.client import (
 from custom_components.energy_data.api.datadis.exceptions import (
     DatadisAuthenticationError,
     DatadisConnectionError,
+    DatadisError,
     DatadisInvalidResponse,
     DatadisRateLimitError,
+)
+from custom_components.energy_data.api.provider import (
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
+    create_energy_data_provider,
 )
 from custom_components.energy_data.models import Supply
 
@@ -82,6 +91,40 @@ class _Session:
         if self._post_error is not None:
             raise self._post_error
         return self._post_response
+
+
+@pytest.mark.parametrize(
+    ("datadis_error", "provider_error"),
+    [
+        (DatadisError, EnergyDataProviderError),
+        (DatadisAuthenticationError, EnergyDataProviderAuthenticationError),
+        (DatadisConnectionError, EnergyDataProviderConnectionError),
+        (DatadisRateLimitError, EnergyDataProviderRateLimitError),
+        (DatadisInvalidResponse, EnergyDataProviderInvalidResponseError),
+    ],
+)
+def test_datadis_errors_implement_provider_error_categories(
+    datadis_error: type[Exception], provider_error: type[Exception]
+) -> None:
+    """Adapter-specific failures remain catchable through the provider contract."""
+    assert isinstance(datadis_error(), provider_error)
+
+
+def test_provider_factory_creates_datadis_adapter() -> None:
+    """The provider factory owns the current adapter selection."""
+    session = object()
+    timezone = ZoneInfo("Europe/Madrid")
+    with patch(
+        "custom_components.energy_data.api.datadis.client.DatadisClient"
+    ) as datadis_client:
+        result = create_energy_data_provider(
+            session, "test-user", "test-password", timezone
+        )
+
+    datadis_client.assert_called_once_with(
+        session, "test-user", "test-password", timezone
+    )
+    assert result is datadis_client.return_value
 
 
 @pytest.mark.parametrize("content_type", ["text/html", "text/plain"])

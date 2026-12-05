@@ -1,4 +1,4 @@
-# ADR 0006: Persistencia y recuperación del backfill
+# ADR-DATA-01: Persistencia y recuperación del backfill
 
 - **Estado:** aceptada (registro retrospectivo)
 - **Registrado:** 2026-12-05

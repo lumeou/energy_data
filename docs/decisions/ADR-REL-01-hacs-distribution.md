@@ -1,4 +1,4 @@
-# ADR 0012: Distribución inicial mediante HACS
+# ADR-REL-01: Distribución inicial mediante HACS
 
 - **Estado:** aceptada
 - **Registrado:** 2026-12-05

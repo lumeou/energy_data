@@ -16,12 +16,12 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.energy_data.api.datadis.client import oldest_supported_month
-from custom_components.energy_data.api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from custom_components.energy_data.api.provider import (
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
 )
 from custom_components.energy_data.const import (
     CONF_CUPS,
@@ -62,6 +62,9 @@ class RateLimitedOnceClient:
         self.consumption_ranges: list[tuple[date, date]] = []
         self.maximum_demand_ranges: list[tuple[date, date]] = []
 
+    def oldest_supported_date(self, today: date) -> date:
+        return oldest_supported_month(today)
+
     async def async_get_contracts(self, _supply: Supply) -> list[Contract]:
         self.contract_calls += 1
         return [self.contract]
@@ -74,7 +77,7 @@ class RateLimitedOnceClient:
             self.rate_limited_endpoint == "consumption"
             and len(self.consumption_ranges) == 1
         ):
-            raise DatadisRateLimitError
+            raise EnergyDataProviderRateLimitError("Provider rate limit reached")
         return [self.reading]
 
     async def async_get_maximum_demand(
@@ -85,7 +88,7 @@ class RateLimitedOnceClient:
             self.rate_limited_endpoint == "maximum_demand"
             and len(self.maximum_demand_ranges) == 1
         ):
-            raise DatadisRateLimitError
+            raise EnergyDataProviderRateLimitError("Provider rate limit reached")
         return [self.maximum_demand]
 
 
@@ -106,7 +109,7 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
         local_date=end_date,
         local_time="00:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     contract = Contract(
         start_date=None,
@@ -141,13 +144,14 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
     coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=client,
+        provider=client,
+        supply=Supply("ES0000000000000000AA", "1234", 1),
         cnmc_client=object(),
         timezone=timezone,
     )
     await coordinator._async_setup()
 
-    with pytest.raises(UpdateFailed, match="Datadis rate limit reached"):
+    with pytest.raises(UpdateFailed, match="Provider rate limit reached"):
         await coordinator._async_update_data()
     assert coordinator._stored is not None
     assert coordinator._stored["contracts_synced"] is True
@@ -158,7 +162,8 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
     resumed_coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=client,
+        provider=client,
+        supply=Supply("ES0000000000000000AA", "1234", 1),
         cnmc_client=object(),
         timezone=timezone,
     )
@@ -224,7 +229,8 @@ async def test_coordinator_logs_unavailable_and_recovery_transitions_once(
     coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=object(),
+        provider=object(),
+        supply=Supply("ES0000000000000000AA", "1234", 1),
         cnmc_client=object(),
         timezone=timezone,
     )
@@ -255,10 +261,10 @@ async def test_coordinator_logs_unavailable_and_recovery_transitions_once(
 @pytest.mark.parametrize(
     ("provider_error", "coordinator_error"),
     [
-        (DatadisAuthenticationError, ConfigEntryAuthFailed),
-        (DatadisConnectionError, UpdateFailed),
-        (DatadisInvalidResponse, UpdateFailed),
-        (DatadisError, UpdateFailed),
+        (EnergyDataProviderAuthenticationError, ConfigEntryAuthFailed),
+        (EnergyDataProviderConnectionError, UpdateFailed),
+        (EnergyDataProviderInvalidResponseError, UpdateFailed),
+        (EnergyDataProviderError, UpdateFailed),
     ],
 )
 async def test_provider_errors_map_to_home_assistant_recovery_states(
@@ -291,7 +297,8 @@ async def test_provider_errors_map_to_home_assistant_recovery_states(
     coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=client,
+        provider=client,
+        supply=Supply("synthetic-cups", "1234", 1),
         cnmc_client=object(),
         timezone=ZoneInfo("Europe/Madrid"),
     )
@@ -310,6 +317,7 @@ async def test_future_cursors_skip_provider_requests_after_timezone_change(
         async_get_contracts=AsyncMock(),
         async_get_consumption=AsyncMock(),
         async_get_maximum_demand=AsyncMock(),
+        oldest_supported_date=oldest_supported_month,
     )
     entry = ConfigEntry(
         domain=DOMAIN,
@@ -333,7 +341,8 @@ async def test_future_cursors_skip_provider_requests_after_timezone_change(
     coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=client,
+        provider=client,
+        supply=Supply("synthetic-cups", "1234", 1),
         cnmc_client=object(),
         timezone=timezone,
     )

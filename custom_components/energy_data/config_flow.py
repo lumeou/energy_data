@@ -21,13 +21,14 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import selector
 
-from .api.datadis.client import DatadisClient
-from .api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from .api.provider import (
+    EnergyDataProvider,
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
+    create_energy_data_provider,
 )
 from .const import (
     CONF_CUPS,
@@ -157,19 +158,21 @@ class ConfigFlow(ConfigFlowBase, domain=DOMAIN):
         """Authenticate and retrieve the user's available supplies."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            client = self._client(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
+            provider = self._provider(
+                user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
+            )
             try:
-                await client.async_authenticate()
-                supplies = await client.async_get_supplies()
-            except DatadisAuthenticationError:
+                await provider.async_authenticate()
+                supplies = await provider.async_get_supplies()
+            except EnergyDataProviderAuthenticationError:
                 errors["base"] = "invalid_auth"
-            except DatadisRateLimitError:
+            except EnergyDataProviderRateLimitError:
                 errors["base"] = "cannot_connect"
-            except DatadisConnectionError:
+            except EnergyDataProviderConnectionError:
                 errors["base"] = "cannot_connect"
-            except DatadisInvalidResponse:
+            except EnergyDataProviderInvalidResponseError:
                 errors["base"] = "invalid_response"
-            except DatadisError:
+            except EnergyDataProviderError:
                 errors["base"] = "cannot_connect"
             else:
                 existing = {
@@ -243,18 +246,20 @@ class ConfigFlow(ConfigFlowBase, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            client = self._client(entry.data[CONF_USERNAME], user_input[CONF_PASSWORD])
+            provider = self._provider(
+                entry.data[CONF_USERNAME], user_input[CONF_PASSWORD]
+            )
             try:
-                await client.async_authenticate()
-            except DatadisAuthenticationError:
+                await provider.async_authenticate()
+            except EnergyDataProviderAuthenticationError:
                 errors["base"] = "invalid_auth"
-            except DatadisRateLimitError:
+            except EnergyDataProviderRateLimitError:
                 errors["base"] = "cannot_connect"
-            except DatadisConnectionError:
+            except EnergyDataProviderConnectionError:
                 errors["base"] = "cannot_connect"
-            except DatadisInvalidResponse:
+            except EnergyDataProviderInvalidResponseError:
                 errors["base"] = "invalid_response"
-            except DatadisError:
+            except EnergyDataProviderError:
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
@@ -273,9 +278,9 @@ class ConfigFlow(ConfigFlowBase, domain=DOMAIN):
             errors=errors,
         )
 
-    def _client(self, username: str, password: str) -> DatadisClient:
-        """Create a short-lived client for flow validation."""
-        return DatadisClient(
+    def _provider(self, username: str, password: str) -> EnergyDataProvider:
+        """Create a short-lived provider for flow validation."""
+        return create_energy_data_provider(
             async_get_clientsession(self.hass),
             username,
             password,

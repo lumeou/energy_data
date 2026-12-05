@@ -1,8 +1,12 @@
-# ADR 0005: Alcance del producto y frontera de proveedor
+# ADR-PROD-01: Alcance inicial del producto y frontera de proveedor
 
-- **Estado:** aceptada (registro retrospectivo)
+- **Estado:** sustituida por
+  [ADR-PROD-02](ADR-PROD-02-data-and-economics.md)
 - **Registrado:** 2026-12-05
 - **Tipo:** producto, arquitectura
+
+> Este ADR conserva el alcance inicial como antecedente. Si difiere de
+> [ADR-PROD-02](ADR-PROD-02-data-and-economics.md), prevalece ADR-PROD-02.
 
 ## Contexto
 
@@ -18,13 +22,14 @@ dependencias implícitas en integraciones externas.
 - El modelo de dominio es independiente del proveedor y Datadis es el único
   adaptador inicial; la frontera no garantiza soporte futuro de otros
   proveedores.
-- Una Config Entry representa un suministro/CUPS y contiene su configuración
-  de tarifa propia.
+- Una Config Entry representa un suministro/CUPS y contiene la configuración
+  tarifaria de ese suministro; el alcance vigente permite varios perfiles de
+  sensores por entrada, según [ADR-PROD-02](ADR-PROD-02-data-and-economics.md).
 - Los datos del proveedor alimentan sensores y estadísticas; la lectura en
   tiempo real, modificación de contratos e importación de facturas quedan
   fuera del producto.
-- La tarifa configurada consume entidades genéricas de Home Assistant y sus
-  estadísticas; no detecta ni requiere `energy_periods`.
+- Los perfiles tarifarios consumen entidades sensor genéricas de Home
+  Assistant y su histórico; no detectan ni requieren `energy_periods`.
 - La integración oficial PVPC de Home Assistant es una posible fuente de
   sensores ESIOS/PVPC; Energy Data no implementa autenticación ESIOS propia.
 - Las estadísticas son opcionales para el panel Energy; se documenta el riesgo
@@ -32,7 +37,9 @@ dependencias implícitas en integraciones externas.
 - Los datos que representan series históricas se exponen mediante sensores o
   estadísticas con identidad estable, no como atributos cambiantes de un
   sensor no diseñado para historial.
-- La comparación de varias ofertas y una tarjeta propia se aplazan.
+- Los cálculos de varios perfiles configurados son comparables según
+  [ADR-PROD-02](ADR-PROD-02-data-and-economics.md). Este ADR no define un
+  catálogo o mecanismo de selección de ofertas ni una tarjeta propia.
 
 ## Alternativas consideradas
 
@@ -56,5 +63,15 @@ dependencias implícitas en integraciones externas.
 
 - Acuerdos recogidos durante la definición del MVP y en el borrador de alcance
   anterior; registrados aquí retrospectivamente.
-- Véanse [ADR 0003](0003-esios-through-home-assistant.md) y
-  [ADR 0004](0004-market-tariff-calculation.md).
+- Véanse [ADR-INT-03](ADR-INT-03-esios-through-home-assistant.md) y
+  [ADR-ECON-01](ADR-ECON-01-market-tariff-calculation.md).
+
+## Sustitución
+
+El objetivo de producto y sus dos responsabilidades principales quedan
+actualizados por [ADR-PROD-02](ADR-PROD-02-data-and-economics.md), que es la
+fuente vigente para el número de perfiles y la comparación de sus resultados.
+Se conservan las restricciones compatibles con esa decisión: separación por
+suministro, entradas tarifarias genéricas, ausencia de dependencia obligatoria
+de `energy_periods`, y exclusión de la lectura en tiempo real, modificación de
+contratos e importación de facturas.

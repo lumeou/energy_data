@@ -1,4 +1,4 @@
-# ADR 0001: Adaptador para la API privada de Datadis
+# ADR-INT-01: Adaptador para la API privada de Datadis
 
 - **Estado:** aceptada para implementación experimental; validación real parcial
 - **Fecha:** 2026-12-04

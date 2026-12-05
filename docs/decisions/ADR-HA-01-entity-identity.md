@@ -1,4 +1,4 @@
-# ADR 0008: Identidad de entidades y estadísticas
+# ADR-HA-01: Identidad de entidades y estadísticas
 
 - **Estado:** aceptada (registro retrospectivo)
 - **Registrado:** 2026-12-05

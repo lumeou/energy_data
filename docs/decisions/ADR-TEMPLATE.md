@@ -1,8 +1,12 @@
-# ADR NNNN: Título de la decisión
+# ADR-AREA-NN: Título de la decisión
 
 - **Estado:** propuesta | aceptada | sustituida | retirada
 - **Registrado:** YYYY-MM-DD
-- **Tipo:** arquitectura | producto | datos | privacidad | compatibilidad | operación
+- **Tipo:** arquitectura | producto | economía | datos | integración |
+  compatibilidad | distribución
+
+Usar prefijos temáticos (`PROD`, `ARCH`, `ECON`, `DATA`, `INT`, `HA`, `REL`)
+y numeración local por tema. Ordenar el índice por alcance y tema, no por fecha.
 
 ## Contexto
 

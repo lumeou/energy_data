@@ -1,4 +1,4 @@
-# ADR 0007: Semántica temporal y calidad de datos
+# ADR-DATA-02: Semántica temporal y calidad de datos
 
 - **Estado:** aceptada (registro retrospectivo)
 - **Registrado:** 2026-12-05
@@ -41,7 +41,8 @@ simulación CNMC requieren datos temporales que no deben inferirse en silencio.
 - El significado de `00:00` y las convenciones del proveedor deben validarse
   por distribuidora antes de cambiar esta decisión.
 - Las tarifas diarias se distribuyen según las horas reales del día local; el
-  resultado sigue sujeto a las reglas de estimación del [ADR 0004](0004-market-tariff-calculation.md).
+  resultado sigue sujeto a las reglas de estimación del
+  [ADR-ECON-01](ADR-ECON-01-market-tariff-calculation.md).
 
 ## Evidencia
 

@@ -10,12 +10,12 @@ import pytest
 from homeassistant.config_entries import SOURCE_REAUTH
 
 from custom_components.energy_data import config_flow as config_flow_module
-from custom_components.energy_data.api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from custom_components.energy_data.api.provider import (
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
 )
 from custom_components.energy_data.config_flow import ConfigFlow, EnergyDataOptionsFlow
 from custom_components.energy_data.const import (
@@ -54,19 +54,19 @@ EXTRA_CHARGE = {
 }
 
 
-class MockDatadisClient:
-    """Mock Datadis auth and supply discovery without HTTP."""
+class MockProvider:
+    """Mock provider authentication and supply discovery without HTTP."""
 
     def __init__(self, _session, _username, password, _timezone):
         self.password = password
 
     async def async_authenticate(self):
         errors = {
-            "bad-auth": DatadisAuthenticationError,
-            "offline": DatadisConnectionError,
-            "rate-limited": DatadisRateLimitError,
-            "invalid-response": DatadisInvalidResponse,
-            "provider-error": DatadisError,
+            "bad-auth": EnergyDataProviderAuthenticationError,
+            "offline": EnergyDataProviderConnectionError,
+            "rate-limited": EnergyDataProviderRateLimitError,
+            "invalid-response": EnergyDataProviderInvalidResponseError,
+            "provider-error": EnergyDataProviderError,
         }
         error = errors.get(self.password)
         if error is not None:
@@ -104,8 +104,8 @@ def mocked_provider():
     """Replace network and entry setup with deterministic local behavior."""
     with (
         patch(
-            "custom_components.energy_data.config_flow.DatadisClient",
-            MockDatadisClient,
+            "custom_components.energy_data.config_flow.create_energy_data_provider",
+            MockProvider,
         ),
         patch(
             "custom_components.energy_data.config_flow.async_get_clientsession",

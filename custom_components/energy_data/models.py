@@ -1,18 +1,20 @@
-"""Normalized, provider-independent electricity data models."""
+"""Normalized electricity models with minimal adapter routing context."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from datetime import date, datetime
     from decimal import Decimal
 
+MeasurementQuality = Literal["measured", "estimated", "unknown"]
+
 
 @dataclass(frozen=True, slots=True)
 class Supply:
-    """A supply point available to the authenticated Datadis account."""
+    """Supply identity and routing metadata passed to a provider adapter."""
 
     cups: str
     distributor_code: str
@@ -34,13 +36,13 @@ class Contract:
 
 @dataclass(frozen=True, slots=True)
 class ConsumptionReading:
-    """One Datadis hourly import/export reading."""
+    """Normalized hourly reading retaining source quality and tariff annotations."""
 
     timestamp: datetime | None
     local_date: date
     local_time: str
     consumption_kwh: Decimal
-    obtain_method: str
+    measurement_quality: MeasurementQuality
     local_occurrence: int = 0
     surplus_kwh: Decimal | None = None
     generation_kwh: Decimal | None = None
@@ -50,20 +52,14 @@ class ConsumptionReading:
     @property
     def is_real(self) -> bool:
         """Return whether the provider labels this reading as measured."""
-        return self.obtain_method.casefold() == "real"
+        return self.measurement_quality == "measured"
 
     @property
     def quality(self) -> str:
         """Describe only provider-observed quality and timestamp certainty."""
         if self.timestamp is None:
             return "unresolved_time"
-        match self.obtain_method.casefold():
-            case "real":
-                return "measured"
-            case "estimated":
-                return "estimated"
-            case _:
-                return "unknown"
+        return self.measurement_quality
 
 
 @dataclass(frozen=True, slots=True)

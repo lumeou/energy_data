@@ -11,16 +11,20 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api.cnmc.client import CNMCClient
-from .api.datadis.client import DatadisClient
-from .api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from .api.provider import (
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderError,
+    create_energy_data_provider,
 )
-from .const import CONF_PASSWORD, CONF_USERNAME
+from .const import (
+    CONF_CUPS,
+    CONF_DISTRIBUTOR_CODE,
+    CONF_PASSWORD,
+    CONF_POINT_TYPE,
+    CONF_USERNAME,
+)
 from .coordinator import EnergyDataCoordinator, async_remove_entry_data
+from .models import Supply
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -33,23 +37,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergyDataConfigEntry) -
     """Set up Energy Data from a config entry."""
     timezone = ZoneInfo(hass.config.time_zone)
     session = async_get_clientsession(hass)
-    client = DatadisClient(
+    provider = create_energy_data_provider(
         session,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
         timezone,
     )
+    supply = Supply(
+        cups=entry.data[CONF_CUPS],
+        distributor_code=entry.data[CONF_DISTRIBUTOR_CODE],
+        point_type=entry.data[CONF_POINT_TYPE],
+    )
     cnmc_client = CNMCClient(session, timezone)
-    coordinator = EnergyDataCoordinator(hass, entry, client, cnmc_client, timezone)
+    coordinator = EnergyDataCoordinator(
+        hass, entry, provider, supply, cnmc_client, timezone
+    )
     try:
         await coordinator.async_config_entry_first_refresh()
-    except DatadisAuthenticationError as err:
+    except EnergyDataProviderAuthenticationError as err:
         raise ConfigEntryAuthFailed from err
-    except (DatadisConnectionError, DatadisInvalidResponse) as err:
-        raise ConfigEntryNotReady from err
-    except DatadisRateLimitError as err:
-        raise ConfigEntryNotReady from err
-    except DatadisError as err:
+    except EnergyDataProviderError as err:
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = coordinator

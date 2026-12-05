@@ -48,6 +48,9 @@ class MockDatadisClient:
     def __init__(self, _session, _username, _password, timezone: ZoneInfo) -> None:
         self.timezone = timezone
 
+    def oldest_supported_date(self, today: date) -> date:
+        return today.replace(year=today.year - 1, month=1, day=1)
+
     async def async_get_consumption(
         self, _supply, _start_date: date, end_date: date
     ) -> list[ConsumptionReading]:
@@ -60,7 +63,7 @@ class MockDatadisClient:
                 local_date=end_date,
                 local_time="01:00",
                 consumption_kwh=Decimal("1.25"),
-                obtain_method="Real",
+                measurement_quality="measured",
             )
         ]
 
@@ -123,7 +126,10 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
             "custom_components.energy_data.async_get_clientsession",
             return_value=object(),
         ),
-        patch("custom_components.energy_data.DatadisClient", MockDatadisClient),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            MockDatadisClient,
+        ),
         patch(
             "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
             new=AsyncMock(
@@ -224,7 +230,10 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
             "custom_components.energy_data.async_get_clientsession",
             return_value=object(),
         ),
-        patch("custom_components.energy_data.DatadisClient", MockDatadisClient),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            MockDatadisClient,
+        ),
         patch(
             "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
             new=AsyncMock(return_value={}),
@@ -273,7 +282,10 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
             "custom_components.energy_data.async_get_clientsession",
             return_value=object(),
         ),
-        patch("custom_components.energy_data.DatadisClient", MockDatadisClient),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            MockDatadisClient,
+        ),
         patch(
             "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
             new=AsyncMock(return_value={}),
@@ -353,7 +365,7 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
     with (
         patch.object(entry.runtime_data, "async_request_refresh", new=AsyncMock()),
         pytest.raises(
-            HomeAssistantError, match="Unable to synchronize Datadis data"
+            HomeAssistantError, match="Unable to synchronize electricity data"
         ),
     ):
         await entry.runtime_data.async_refresh_from_button()

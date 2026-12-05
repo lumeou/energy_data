@@ -90,6 +90,22 @@ def test_missing_optional_consumption_fields_stay_missing() -> None:
     assert readings[0].surplus_kwh is None
     assert readings[0].generation_kwh is None
     assert readings[0].is_real
+    assert readings[0].measurement_quality == "measured"
+
+
+@pytest.mark.parametrize(
+    ("obtain_method", "expected_quality"),
+    [("Estimated", "estimated"), ("Provider-specific", "unknown")],
+)
+def test_provider_quality_labels_are_normalized(
+    obtain_method: str, expected_quality: str
+) -> None:
+    reading = parse_consumption(
+        {"timeCurve": [_consumption_row(obtainMethod=obtain_method)]},
+        ZoneInfo("Europe/Madrid"),
+    )[0]
+
+    assert reading.measurement_quality == expected_quality
 
 
 def test_midnight_interval_is_preserved_without_guessing_its_instant() -> None:

@@ -2,7 +2,10 @@
 
 Energy Data is an experimental Home Assistant integration for electricity
 supply history and tariff-cost estimates. Datadis is the initial provider;
-the project keeps provider data behind a separate adapter boundary.
+provider data acquisition and economic calculations are separate concerns.
+The product target is to expose provider-backed measurements and historical
+estimates for each configured tariff profile, across all locally stored data
+and the maximum backfill each provider allows.
 
 > Datadis currently relies on private, undocumented endpoints. Availability
 > and behavior are not guaranteed. Cost results are estimates, not invoices.
@@ -30,8 +33,10 @@ optional local validation.
 
 Energy Data es una integración experimental de Home Assistant para consultar
 el histórico del suministro eléctrico y estimar costes tarifarios. Datadis es
-el primer proveedor; los datos se mantienen detrás de una frontera de
-adaptador.
+el primer proveedor. La adquisición de datos y el cálculo económico son
+responsabilidades separadas. El objetivo es exponer medidas y estimaciones
+históricas para cada perfil tarifario configurado, para todo lo almacenado
+localmente y el máximo backfill que permita cada proveedor.
 
 > Datadis usa actualmente endpoints privados y no documentados. No se
 > garantizan su disponibilidad ni su comportamiento. Los costes son

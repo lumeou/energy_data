@@ -1,4 +1,4 @@
-# ADR 0004: Cálculo de la tarifa de mercado configurada
+# ADR-ECON-01: Cálculo de la tarifa de mercado configurada
 
 - **Estado:** aceptada
 - **Fecha:** 2026-12-05
@@ -40,7 +40,8 @@ periodos de cada tarifa.
   sustituto del histórico. La ausencia de una lectura requerida hace parcial
   el día; un componente que no se configura se excluye del total. Para cargos
   adicionales, la ausencia o el cero indican que el cargo no aplica a ese
-  intervalo, según [ADR 0010](0010-additional-charge-applicability.md).
+  intervalo, según
+  [ADR-ECON-02](ADR-ECON-02-additional-charge-applicability.md).
 - Los cargos diarios se reparten entre las horas reales del día local, también
   en días de 23 o 25 horas. El excedente se resta del coste de energía.
 - Para mantener paridad con el cálculo local de referencia, el impuesto
@@ -70,7 +71,7 @@ periodos de cada tarifa.
 - Los sensores resumen muestran totales y componentes agregados de días
   completos; los importes siguen siendo estimaciones y no reconstrucciones de
   factura. La política de redondeo se detalla en
-  [ADR 0011](0011-invoice-rounding.md).
+  [ADR-ECON-03](ADR-ECON-03-invoice-rounding.md).
 - Cada cargo adicional tiene un sensor mensual con identidad basada en su ID
   estable de configuración. Al eliminar el cargo se retira su entidad del
   registro; editarlo conserva esa identidad.

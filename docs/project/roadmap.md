@@ -27,33 +27,27 @@ La evidencia de validaciones externas se conserva, saneada, en el
 Los gates de aceptación no se dan por cerrados solo porque exista código o
 pruebas con mocks.
 
-## Cola de ejecución: trabajo antes de Datadis
+## Cola de ejecución
 
 Esta es la secuencia operativa que se usa cuando el usuario dice «continúa» o
 «siguiente tarea». Avanzar por el primer elemento **Listo** o **En curso**; no
 elegir tareas al azar de las tablas temáticas posteriores. Un elemento
 «Esperando al usuario» o «Bloqueado externo» no autoriza a hacer suposiciones
-ni a iniciar una llamada externa.
+ni a iniciar una llamada externa. Las tareas locales de producto no dependen de
+reanudar las validaciones live bloqueadas.
 
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
-| 1 | OFF-01 | Hecho | Añadidas pruebas HA de `button.press` para sincronizar, reprocesar y simular CNMC; las acciones de coordinador se mockean. Sin opt-in, el botón queda no disponible y el coordinador rechaza la simulación antes de llamar al cliente CNMC. |
-| 2 | OFF-02 | Hecho | Verificación local inicial: `uv run pytest -q` (72 passed), `uv run ruff check .` y `uv run mypy custom_components/energy_data` correctos. Pytest muestra cinco warnings de deprecación de dependencias. La medición de cobertura inicial fue 83% global; QS-03 elevó después todos los módulos ejecutables por encima del 95%. |
-| 3 | OFF-03 | Hecho | Revisadas las reglas oficiales de Quality Scale frente a HA 2026.11.3. Las brechas y condiciones de aplicabilidad se registran abajo; no se declara tier ni certificación. |
-| 4 | QS-01 | Hecho | Matriz offline de Config Flow completa (100% de cobertura); cubre errores, recuperación, duplicados y validaciones. Las guías ES/EN explican cómo retirar cada entrada; `async_remove_entry` elimina solo la caché local de esa entrada. Verificado: 43 pruebas focalizadas pasan. |
-| 5 | QS-02 | Hecho | `sensor.py` declara `PARALLEL_UPDATES = 0` y `button.py` declara `1` para serializar acciones. Las tres acciones de botón propagan fallos por `button.press`; la sincronización comprueba el estado final del coordinador, que normalmente consume `UpdateFailed`. Pruebas confirman un solo log al perder conexión y otro al recuperarla. Todo validado sin tráfico live. |
-| 6 | QS-03 | Hecho | Cobertura por módulo superior al 95% y suite offline verificada: 236 pruebas pasan, 98.63% global; el coordinador alcanza 100%. El contrato `api/provider.py` se excluye del informe de ejecución por ser un `Protocol` sin lógica; mypy valida la conformidad del cliente. |
-| 7 | QS-CORE | Aplazado | La distribución inicial será mediante HACS desde el repositorio GitHub indicado (REL-01, ADR-0012). Reconsiderar una contribución a Home Assistant Core cuando el proyecto esté más maduro; no preparar ahora sus metadatos ni declarar un tier. |
-| 8 | DEC-01 | Hecho | Mantener precisión interna: la diferencia de un céntimo se acepta. El modelo no representa las líneas de factura ni sus agrupaciones por período, por lo que redondear el total no garantiza paridad (ADR-0011). No usar la factura real como fixture. |
-| 9 | DEC-02 | Hecho | No se almacenan vigencias de base EUR/kWh o EUR/día ni de imponibilidad; la configuración actual se aplica a todo el histórico al reprocesar. El valor o ausencia del sensor externo determina cuándo aplica el cargo (ADR-0010). |
-| 10 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
-| 11 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
+| 1 | TAR-06 | Pendiente | Permitir varias tarifas nombradas, cada una como colección de sensores genéricos por concepto, y calcular su estimación por separado consumiendo el histórico horario/diario que exponen esas entidades. Depende de ARC-06; no implementar un calendario de precios propio. |
+| 2 | HIST-01 | Pendiente | Calcular y exponer importes y métricas por período para todo el histórico local y para cada perfil configurado, con cobertura explícita y resultados aptos para gráficas/tablas; depende de TAR-06. |
+| 3 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
+| 4 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
 
-OFF-01 a OFF-03, QS-01 a QS-03 y DEC-01/DEC-02 están cerradas. No queda otra
-tarea **Listo** o **En curso** en esta cola: QS-CORE se aplaza hasta que el
-proyecto esté más maduro y las validaciones de Datadis/CNMC siguen bloqueadas
-por sus gates. No hacer llamadas live mientras siga vigente el bloqueo
-indicado en GATE-DATADIS.
+La cola contiene la ruta local prioritaria y los gates externos, no un
+historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
+en las tablas siguientes; no iniciar validaciones live mientras siga vigente
+el bloqueo indicado en GATE-DATADIS. La siguiente tarea local elegible es
+TAR-06; ARC-06 ya está completada.
 
 ## Revisión de Home Assistant Integration Quality Scale
 
@@ -107,24 +101,37 @@ Observaciones verificadas para el código actual:
   no corresponden a funciones que ofrezca esta integración hoy. No se deben
   añadir funcionalidades solo para marcar esas casillas.
 
-## Objetivo del MVP
+## Objetivo del producto y del MVP
 
-Una integración personalizada de Home Assistant que:
+Energy Data tiene dos objetivos de producto que comparten un modelo de datos,
+pero mantienen responsabilidades separadas:
 
-1. Cree una Config Entry independiente por suministro/CUPS y no mezcle sus
-   datos.
-2. Sincronice datos eléctricos disponibles a través de un adaptador Datadis
-   experimental, con errores, calidad y límites explícitos.
-3. Exponga entidades y estadísticas solo para datos cuya semántica y calidad
-   estén representadas; no convierta huecos, estimaciones o tiempos ambiguos
-   en lecturas válidas.
-4. Calcule una estimación de la tarifa configurada a partir de entidades
-   genéricas seleccionadas por el usuario y del histórico de Recorder.
-5. Permita una simulación PVPC externa mediante CNMC solo con opt-in por
-   entrada y acción explícita.
-6. Importe/procese los datos localmente, permita reprocesar costes y muestre la
-   cobertura, sin importar facturas reales ni sustituir un contador en tiempo
-   real.
+1. **Adquisición y exposición:** obtener datos eléctricos de proveedores
+   mediante adaptadores, normalizarlos, conservarlos por suministro y
+   exponerlos como entidades/estadísticas de Home Assistant. Datadis es el
+   primer proveedor; la arquitectura debe permitir otros sin prometer soporte
+   hasta que cada uno se implemente y valide.
+2. **Cálculo económico:** estimar costes para cada perfil tarifario
+   configurado, usando consumo/excedentes históricos y colecciones de sensores
+   genéricos de Home Assistant. Las entidades proporcionan sus valores
+   horarios, diarios u otras granularidades; Energy Data consume su histórico
+   sin definir precios ni vigencias propios.
+
+El MUST histórico se define como **todo lo almacenado localmente más el máximo
+backfill que permita cada proveedor**. No implica recuperar datos que el
+proveedor no entregue ni una ventana ilimitada. Los cálculos deben cubrir todo
+ese período cuando existan datos eléctricos y tarifarios suficientes; los
+huecos deben mostrarse como cobertura incompleta.
+
+El producto debe exponer resultados por período mediante sensores/estadísticas
+que sirvan para tablas y gráficas, incluyendo días, kWh, kWh/día, importe,
+cent/kWh y €/día para las estimaciones comparables. Los resultados son
+estimaciones, no importaciones ni reproducciones garantizadas de facturas
+reales. La tarjeta Lovelace propia sigue fuera del MVP.
+
+Una Config Entry por suministro, datos de calidad explícita y CNMC opt-in con
+acción explícita siguen siendo restricciones del MVP. Véase
+[ADR-PROD-02](../decisions/ADR-PROD-02-data-and-economics.md).
 
 ## Gates de aceptación del MVP
 
@@ -142,6 +149,12 @@ Una integración personalizada de Home Assistant que:
 - [ ] La tarifa configurada usa histórico horario, valida valores/unidades,
   maneja cargos adicionales dinámicos y tributos configurables, y muestra
   cobertura parcial ante huecos.
+- [ ] Cada tarifa se define como una colección independiente de sensores
+  genéricos; la estimación consume el histórico horario/diario de cada sensor
+  según el concepto, sin definir un calendario tarifario propio.
+- [ ] Importes y métricas se calculan y exponen para todo el histórico local y
+  el backfill disponible del proveedor, aptos para gráficas/tablas y con
+  cobertura explícita ante huecos.
 - [ ] Los cálculos de coste, redondeo y bases fiscales están contrastados con
   ejemplos conocidos y se describen como estimaciones, no como una factura
   reconstruida.
@@ -154,26 +167,18 @@ Una integración personalizada de Home Assistant que:
 
 ## Hoja de ruta y tareas
 
-### 0. Evidencia y límites de servicios externos
+### 0. Arquitectura y estructura del proyecto
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
-| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. |
-| EXT-02 | En espera | Confirmar ventana histórica y comportamiento de consulta multimensual con una petición permitida; anotar el límite observado, sin repetir llamadas durante un rate limit. |
-| EXT-03 | Pendiente | Confirmar términos de uso, MFA/reauth, cadencia de publicación y límites de consulta directamente con fuentes autorizadas. |
-| EXT-04 | En espera | Tras resolver el bloqueo de Datadis, repetir una validación controlada de CNMC solo si sigue autorizada; comprobar carga, respuesta, semántica, DST, límites y retención. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
-| EXT-05 | Pendiente | Reunir fixtures reales saneados de respuestas representativas por distribuidora y completar la matriz de campos/unidades; no incorporar CUPS, credenciales ni datos de cuenta. |
-
-### 1. Base del proyecto y arquitectura
-
-| ID | Estado | Trabajo y criterio de salida |
-|---|---|---|
-| ARC-01 | Hecho | Fronteras de proveedor, modelos normalizados, cálculo independiente de HA, Config Entry por suministro y uso de APIs nativas documentados en arquitectura y ADRs. |
+| ARC-01 | Hecho | Existe un `Protocol` y modelos normalizados iniciales para la frontera de proveedor; ARC-06 completó la construcción mediante fachada y el manejo neutral de errores/límites en setup, Config Flow y coordinador. |
 | ARC-02 | Hecho | Registrar las decisiones materiales retrospectivas y mantener una plantilla/índice ADR; los detalles no confirmados quedan como preguntas abiertas, no como decisiones implícitas. |
 | ARC-03 | Pendiente | Volver a revisar API Recorder y requisitos de Home Assistant al cambiar la versión mínima; validar explícitamente cualquier API interna usada. |
-| ARC-04 | Aplazado | Añadir proveedores adicionales solo después de validar el límite actual y definir evidencia/contrato por proveedor. |
+| ARC-04 | Aplazado | Añadir adaptadores adicionales después de seleccionar un proveedor y definir evidencia/contrato; la frontera debe permitirlos, pero no se afirma soporte antes de implementarlos. |
+| ARC-05 | Hecho | Registrar adquisición/exposición y cálculo económico como objetivos separados, fijar el criterio de histórico y evaluar los paquetes existentes; véase [ADR-PROD-02](../decisions/ADR-PROD-02-data-and-economics.md). |
+| ARC-06 | Hecho | Fachada pequeña implementada para selección/construcción, autenticación, errores y límite histórico. Setup y Config Flow usan la fábrica; el coordinador depende del contrato y errores neutrales. Datadis normaliza calidad de lecturas; el Store migra `obtain_method` legado al cargar. `Supply` conserva `distributor_code` y `point_type` como contexto de enrutamiento del adaptador, que el coordinador no interpreta. Verificado con proveedor simulado, pruebas del adaptador, Ruff y mypy; no se añadió framework ni segundo proveedor real. Véase [ADR-ARCH-01](../decisions/ADR-ARCH-01-provider-facade.md). |
 
-### 2. Adaptador y datos Datadis
+### 1. Adaptadores y datos de proveedores
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
@@ -183,19 +188,20 @@ Una integración personalizada de Home Assistant que:
 | DAT-04 | En curso | Completar el inventario de señales útiles (consumo, excedentes, generación, autoconsumo, demanda máxima y contrato) y habilitar solo aquellas que estén disponibles y normalizadas. |
 | DAT-05 | Pendiente | Revisar el manejo de MFA y los escenarios de expiración/reauth con evidencia real; asegurar que los errores se muestran sin exponer secretos. |
 
-### 3. Modelo de tarifa y estimaciones
+### 2. Economía y estimaciones tarifarias
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
 | TAR-01 | Hecho | Configurar precio horario, coste diario agregado de potencia, cargos diarios, impuestos, excedentes y cargos adicionales seleccionables como sensores genéricos; no depender de `energy_periods`. |
 | TAR-02 | Hecho | Leer histórico horario de Recorder, validar unidades/estado/clase, modelar días locales de 23/25 horas y propagar huecos como cobertura incompleta. |
 | TAR-03 | Hecho | Reprocesar estadísticas a partir de lecturas locales y cambios de precios sin llamar al proveedor; verificado con Recorder temporal y datos sintéticos. |
-| TAR-04 | Hecho | La comparación con el ejemplo de factura compartido identificó una diferencia de un céntimo por redondeo de líneas. DEC-01 acepta conservar precisión interna y no imitar líneas que el modelo no representa (ADR-0011); no se conservan importes ni lecturas del ejemplo. |
+| TAR-04 | Hecho | La comparación con el ejemplo de factura compartido identificó una diferencia de un céntimo por redondeo de líneas. DEC-01 acepta conservar precisión interna y no imitar líneas que el modelo no representa ([ADR-ECON-03](../decisions/ADR-ECON-03-invoice-rounding.md)); no se conservan importes ni lecturas del ejemplo. |
 | TAR-05 | Pendiente | Verificar sensores concretos de precio de excedentes y de tarifa seleccionados por usuarios; no inferir compatibilidad por nombre o integración de origen. |
-| TAR-06 | Aplazado | Varias ofertas de mercado libre simultáneas, comparación de comercializadoras y proyección estacional/anual. |
-| TAR-07 | Hecho | No se versionan cambios de base/imponibilidad: la configuración actual se aplica al reprocesar todo el histórico. El valor o ausencia del sensor elegido determina la vigencia del cargo; ausencia/cero significa no aplica y no vuelve parcial el día (ADR-0010). |
+| TAR-06 | Pendiente | Permitir varias tarifas nombradas, cada una como colección de sensores genéricos por concepto; calcular cada una de forma independiente desde su histórico temporal y exponerlas para comparar. Incluye PVPC y tarifas libres configuradas por el usuario; no requiere `energy_periods`. Depende de ARC-06. |
+| TAR-07 | Hecho | Los valores de una colección se consultan desde el histórico de las entidades seleccionadas; un cero registrado es dato válido y ausencia/cero en el sensor de un cargo adicional significa que no aplica ([ADR-ECON-02](../decisions/ADR-ECON-02-additional-charge-applicability.md)). La configuración actual de la colección se usa al reprocesar su histórico. |
+| TAR-08 | Aplazado | No implementar un calendario de tarifas ni vigencias dentro de Energy Data; la entidad seleccionada proporciona el valor y su evolución histórica/futura. |
 
-### 4. Entidades, estadísticas y experiencia de uso
+### 3. Entidades, estadísticas e histórico
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
@@ -205,12 +211,23 @@ Una integración personalizada de Home Assistant que:
 | UX-04 | Hecho | Cobertura offline de Config Flow, opciones y ciclo de vida; incluye errores de credenciales/conexión, recuperación, actualización de contraseña y retirada aislada por entrada. `config_flow.py` tiene 100% de cobertura. La compatibilidad con el mínimo declarado sigue pendiente de verificación explícita. |
 | UX-05 | Aplazado | Tarjeta Lovelace propia; usar sensores y tarjetas estándar para el MVP. |
 | UX-06 | Pendiente | Decidir si hace falta una plataforma de diagnósticos; si se implementa, validar explícitamente que redacta CUPS, credenciales, tokens y respuestas. |
+| HIST-01 | Pendiente | Calcular y exponer por período, para cada perfil, días, kWh, kWh/día, importe, cent/kWh y €/día sobre todo el histórico local, con cobertura explícita y formato apto para gráficas/tablas. Depende de TAR-06. |
+
+### 4. Integraciones y evidencia externa
+
+| ID | Estado | Trabajo y criterio de salida |
+|---|---|---|
+| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. |
+| EXT-02 | En espera | Confirmar ventana histórica y comportamiento de consulta multimensual con una petición permitida; anotar el límite observado, sin repetir llamadas durante un rate limit. |
+| EXT-03 | Pendiente | Confirmar términos de uso, MFA/reauth, cadencia de publicación y límites de consulta directamente con fuentes autorizadas. |
+| EXT-04 | En espera | Tras resolver el bloqueo de Datadis, repetir una validación controlada de CNMC solo si sigue autorizada; comprobar carga, respuesta, semántica, DST, límites y retención. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
+| EXT-05 | Pendiente | Reunir fixtures reales saneados de respuestas representativas por distribuidora y completar la matriz de campos/unidades; no incorporar CUPS, credenciales ni datos de cuenta. |
 
 ### 5. Distribución y mantenimiento
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
-| REL-01 | Hecho | Canal inicial decidido: HACS, con el código alojado en [lumeou/energy_data](https://github.com/lumeou/energy_data) (ADR-0012). |
+| REL-01 | Hecho | Canal inicial decidido: HACS, con el código alojado en [lumeou/energy_data](https://github.com/lumeou/energy_data) ([ADR-REL-01](../decisions/ADR-REL-01-hacs-distribution.md)). |
 | REL-02 | Pendiente | Definir versionado, migraciones de Config Entry/Store/entidades, política de soporte y proceso de release. |
 | REL-03 | Hecho | Registrar la base de compatibilidad en [VERSIONS.md](../../VERSIONS.md); solo HA 2026.11.3 está fijado en el entorno de desarrollo y 2026.12 aún no está certificado. |
 | REL-04 | Pendiente | Usar la Quality Scale de Home Assistant como checklist progresiva; no anunciar nivel/certificación sin completar sus requisitos aplicables. |
@@ -257,6 +274,9 @@ explícita de transferencia. Registrar el resultado saneado en
 - Importación de facturas reales.
 - Migración de CSV/estadísticas personales desde `ufd_energy`.
 - Dependencia obligatoria de `energy_periods` o cliente propio ESIOS.
-- Comparación de ofertas comerciales, múltiples tarifas simultáneas y tarjeta
-  Lovelace propia.
+- Tarjeta Lovelace propia.
+- Definir o mantener calendarios de precios/vigencias dentro de Energy Data;
+  corresponden a las entidades fuente seleccionadas por el usuario.
+- Recuperación ilimitada fuera del histórico almacenado o del máximo backfill
+  que permita cada proveedor.
 - Afirmar compatibilidad de Datadis o CNMC que no esté verificada.

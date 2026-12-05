@@ -36,7 +36,7 @@ def _readings_for_day(
                 local_date=day,
                 local_time=local_time.strftime("%H:%M"),
                 consumption_kwh=Decimal("1"),
-                obtain_method="Real",
+                measurement_quality="measured",
             )
         )
     return readings
@@ -138,7 +138,7 @@ async def test_hourly_reader_filters_malformed_recorder_statistics() -> None:
         local_date=date(2026, 12, 1),
         local_time="01:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     recorder = type("Recorder", (), {})()
     recorder.async_add_executor_job = AsyncMock(
@@ -173,7 +173,7 @@ def test_unresolved_latest_reading_does_not_invent_an_hourly_cost() -> None:
         local_date=date(2026, 12, 1),
         local_time="00:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
 
     summary = calculate_energy_cost_summary(
@@ -196,7 +196,7 @@ async def test_hourly_price_reader_uses_recorder_executor_and_mean_statistics() 
         local_date=date(2026, 12, 1),
         local_time="01:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     recorder = type("Recorder", (), {})()
     recorder.async_add_executor_job = AsyncMock(
@@ -223,7 +223,7 @@ async def test_hourly_entity_reader_reads_multiple_tariff_sensors() -> None:
         local_date=date(2026, 12, 1),
         local_time="01:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     recorder = type("Recorder", (), {})()
     recorder.async_add_executor_job = AsyncMock(

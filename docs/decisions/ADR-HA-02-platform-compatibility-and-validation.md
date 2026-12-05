@@ -1,4 +1,4 @@
-# ADR 0009: Compatibilidad de plataforma y validación externa
+# ADR-HA-02: Compatibilidad de plataforma y validación externa
 
 - **Estado:** aceptada (registro retrospectivo)
 - **Registrado:** 2026-12-05

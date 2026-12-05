@@ -1,4 +1,4 @@
-# ADR 0002: Simulación PVPC externa mediante CNMC
+# ADR-INT-02: Simulación PVPC externa mediante CNMC
 
 - **Estado:** aceptada para implementación experimental; contrato del servicio pendiente de verificación
 - **Fecha:** 2026-12-04

@@ -46,7 +46,7 @@ def _readings(start: date, days: int, timezone: ZoneInfo) -> list[ConsumptionRea
                 local_date=local.date(),
                 local_time=local.strftime("%H:%M"),
                 consumption_kwh=Decimal("0.125"),
-                obtain_method="Real",
+                measurement_quality="measured",
             )
         )
     return readings
@@ -165,7 +165,10 @@ def test_curve_rejects_estimated_and_duplicate_intervals() -> None:
     timezone = ZoneInfo("Europe/Madrid")
     start = date(2026, 12, 1)
     readings = _readings(start, 2, timezone)
-    estimated = [replace(readings[0], obtain_method="Estimated"), *readings[1:]]
+    estimated = [
+        replace(readings[0], measurement_quality="estimated"),
+        *readings[1:],
+    ]
     duplicated = [*readings, readings[0]]
 
     with pytest.raises(CNMCIncompleteConsumption, match="unambiguous measured"):

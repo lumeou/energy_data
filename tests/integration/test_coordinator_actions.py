@@ -41,7 +41,7 @@ from custom_components.energy_data.costs.history import (
     calculate_energy_cost_summary,
     calculate_tariff_cost_summary,
 )
-from custom_components.energy_data.models import ConsumptionReading, Contract
+from custom_components.energy_data.models import ConsumptionReading, Contract, Supply
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -90,7 +90,8 @@ def _coordinator(
     return EnergyDataCoordinator(
         hass,
         _entry(options),
-        client=object(),
+        provider=object(),
+        supply=Supply("synthetic-cups", "1234", 1),
         cnmc_client=client
         or SimpleNamespace(async_calculate_bill=AsyncMock(return_value=_ESTIMATE)),
         timezone=_TIMEZONE,
@@ -317,21 +318,21 @@ async def test_statistics_import_skips_unusable_and_out_of_overlap_readings(
         local_date=date(2026, 1, 1),
         local_time="01:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Estimated",
+        measurement_quality="estimated",
     )
     unresolved = ConsumptionReading(
         timestamp=None,
         local_date=date(2026, 1, 2),
         local_time="02:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     older_measured = ConsumptionReading(
         timestamp=datetime(2026, 1, 1, tzinfo=UTC),
         local_date=date(2026, 1, 1),
         local_time="01:00",
         consumption_kwh=Decimal("1"),
-        obtain_method="Real",
+        measurement_quality="measured",
     )
     _set_data(coordinator, consumption=(estimated, unresolved))
 

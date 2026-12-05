@@ -10,25 +10,83 @@ Energy Data convierte datos de un suministro eléctrico en una representación
 normalizada para entidades, estadísticas y estimaciones de coste en Home
 Assistant. Datadis es el primer adaptador y actualmente usa una API privada no
 documentada. La frontera de proveedor no implica que existan otros adaptadores
-ni que todos los campos de Datadis estén disponibles.
+ni que todos los campos de Datadis estén disponibles. El objetivo del producto
+se divide en adquisición/exposición de datos y cálculo económico independiente
+del proveedor; véase
+[ADR-PROD-02](decisions/ADR-PROD-02-data-and-economics.md).
 
 Fuera de alcance: lectura eléctrica en tiempo real, modificación de contratos,
-importación de facturas, comparación de ofertas libres y dependencia de
-`energy_periods`. Los cálculos son estimaciones derivadas de datos y sensores
-seleccionados.
+importación de facturas, tarjeta Lovelace propia y dependencia obligatoria de
+`energy_periods`. Los cálculos son estimaciones derivadas de datos y entradas
+tarifarias seleccionadas.
+
+## Separación de responsabilidades
+
+### Adquisición y exposición
+
+Los adaptadores autentican y consultan sus fuentes, normalizan las lecturas
+eléctricas y conservan la calidad y el tiempo de cada dato. La integración
+persiste el histórico local por suministro y lo expone mediante entidades y
+estadísticas de Home Assistant. Datadis es el único adaptador implementado en
+la actualidad. La fábrica de `api/provider.py` es la frontera común usada por
+setup y Config Flow; el coordinador recibe el contrato de proveedor, usa errores
+neutrales y consulta al proveedor el límite histórico. El adaptador Datadis
+normaliza sus etiquetas de calidad a `measured`, `estimated` o `unknown`.
+Los Stores anteriores que contenían `obtain_method` se migran al leerlos.
+
+`Supply` mantiene `distributor_code` y `point_type` como contexto requerido
+para enrutar las peticiones del adaptador Datadis. El coordinador solo usa la
+identidad CUPS y pasa el objeto sin interpretar ese contexto. Estos campos no
+demuestran que otros proveedores necesiten los mismos datos; al añadir una
+fuente distinta habrá que revisar el límite en vez de asumir equivalencia.
+`tariff_period` queda como anotación opcional de origen en lecturas y demanda;
+los cálculos no la interpretan, y un adaptador puede dejarla vacía si no
+dispone de ese dato.
+Datadis sigue siendo el único adaptador real: la fachada reduce el acoplamiento
+actual, pero no afirma que exista otro proveedor compatible (véase
+[ADR-ARCH-01](decisions/ADR-ARCH-01-provider-facade.md)).
+
+El alcance histórico requerido es todo el histórico almacenado localmente y el
+máximo backfill que permita cada proveedor. Los límites de una fuente no se
+presentan como cobertura ilimitada; los huecos, datos estimados y tiempos no
+resueltos siguen siendo explícitos.
+
+### Cálculo económico
+
+El dominio económico consume las lecturas normalizadas de consumo/excedentes y
+los valores históricos de los sensores seleccionados. No conoce proveedores
+ni realiza llamadas de red. Una tarifa en Energy Data es una colección de
+sensores asignados a sus conceptos (por ejemplo, energía, potencia, impuestos
+y excedentes); el usuario puede configurar varias y obtener un cálculo
+independiente para cada una a lo largo de todo el histórico disponible.
+
+Energy Data consume los valores según la granularidad del concepto: por
+ejemplo, precio de energía por hora y cargos diarios por día. La fuente de
+sensores proporciona los valores y su evolución temporal, incluidos los
+cambios futuros que gestione. Energy Data no define tarifas, precios ni un
+calendario de vigencias propio. `energy_periods` puede ser esa fuente, pero no
+es obligatorio ni se detecta específicamente.
+
+**Estado actual:** la base está separada en `api/` y `costs/`, con coordinación
+en `coordinator.py`; no se necesita una reestructuración masiva. La fachada
+pequeña de captura de ARC-06 está implementada, pero Datadis sigue siendo el
+único adaptador real. Las opciones actuales permiten una colección de sensores
+tarifarios y exponen resúmenes del mes en curso. Faltan perfiles múltiples y
+una serie económica histórica completa. Las tareas pendientes están en
+[el roadmap](project/roadmap.md).
 
 ## Componentes y responsabilidades
 
 | Componente | Responsabilidad |
 |---|---|
-| `__init__.py` | Construye clientes con la sesión de Home Assistant, crea el coordinador, traduce errores de autenticación/conexión y carga plataformas. |
-| `config_flow.py` | Autentica Datadis, deja elegir un suministro, gestiona reautenticación y ofrece opciones tarifarias/CNMC por entrada. |
-| `api/provider.py` | Define el contrato tipado de proveedor en términos de suministros, contratos, lecturas y demanda máxima normalizados. |
-| `api/datadis/` | Aísla autenticación, HTTP, validación de respuesta, excepciones y normalización de Datadis. Es experimental y no se toma como contrato oficial. |
+| `__init__.py` | Construye el proveedor por la fábrica, crea el contexto de suministro y el coordinador, traduce errores neutrales de autenticación/conexión y carga plataformas. |
+| `config_flow.py` | Gestiona credenciales y selección de suministro del proveedor actual mediante la fachada, reautenticación y opciones tarifarias/CNMC por entrada. |
+| `api/provider.py` | Define el contrato tipado de proveedor y la fábrica actual en términos de suministros, contratos, lecturas, demanda máxima y errores neutrales. |
+| `api/datadis/` | Aísla autenticación, HTTP, validación de respuesta, excepciones, límites históricos y normalización de calidad Datadis. Es experimental y no se toma como contrato oficial. |
 | `api/cnmc/` | Cliente y modelos de la simulación PVPC externa; se usa solo mediante la acción de usuario con la opción habilitada. |
-| `models.py` | Modelos inmutables independientes de Home Assistant; conservan atributos de calidad y timestamp no resuelto cuando corresponde. |
+| `models.py` | Modelos inmutables independientes de Home Assistant; conservan calidad normalizada, timestamps no resueltos y el mínimo contexto de enrutamiento necesario para el proveedor actual. |
 | `coordinator.py` | Orquesta actualizaciones, persistencia, estado de cobertura, publicación de estadísticas y ejecución de reproceso/simulación solicitados. |
-| `costs/history.py` | Consulta estadísticas horarias de Recorder y calcula resúmenes/proyecciones que tienen en cuenta la cobertura. |
+| `costs/history.py` | Consulta estadísticas horarias de Recorder y calcula los resúmenes/proyecciones actuales con cobertura explícita. |
 | `costs/calculator.py` | Cálculo horario puro, componentes tarifarios, reglas de impuestos y propagación explícita de entradas faltantes. |
 | `costs/extra_charges.py`, `costs/projection.py` | Validación de cargos configurables y proyección del mes natural. |
 | `sensor.py`, `button.py` | Adaptan los datos del coordinador a entidades HA; no realizan peticiones HTTP. |
@@ -39,16 +97,21 @@ seleccionados.
 flowchart LR
     U[Usuario / Config Flow] --> E[Config Entry por suministro]
     E --> C[Coordinator]
-    C --> P[Datadis provider client]
+    C --> P[Provider client]
     P --> M[Modelos normalizados]
     M --> S[HA Store por entrada]
     M --> R[Estadísticas externas de Recorder]
-    R --> H[Histórico de sensores tarifarios]
-    H --> K[Cálculo puro de costes]
+    R --> H[Histórico de entradas tarifarias]
+    H --> K[Cálculo económico puro]
     K --> C
     C --> X[Sensores y botones HA]
     X -->|opt-in + botón explícito| N[Cliente de simulación CNMC]
 ```
+
+El flujo representa las fronteras actuales. El backfill desde otros
+proveedores, los perfiles tarifarios múltiples y la exposición de series
+completas de costes son capacidades objetivo aún pendientes, no comportamiento
+ya implementado.
 
 ### Configuración por suministro
 
@@ -56,7 +119,8 @@ Una Config Entry representa un CUPS; se pueden crear varias entradas sin
 mezclar datos. Las credenciales y el CUPS necesarios para peticiones Datadis
 permanecen en el almacenamiento local de Config Entry. La identidad técnica
 del dispositivo/estadística usa un hash para no exponer el CUPS en el ID. La
-política de estabilidad y migración está en [ADR 0008](decisions/0008-entity-identity.md).
+política de estabilidad y migración está en
+[ADR-HA-01](decisions/ADR-HA-01-entity-identity.md).
 
 ### Sincronización y persistencia
 
@@ -72,7 +136,8 @@ petición; al retomar se aplica un solapamiento de tres días para corregir dato
 recientes. Si una petición es rechazada, no hay respuesta parcial que reanudar
 y el cursor de ese recurso no avanza. Como consumo se solicita por mes en la
 API observada, el solapamiento puede volver a solicitar el mes entero. Los
-detalles de sincronización están en [ADR 0006](decisions/0006-persistence-and-backfill.md).
+detalles de sincronización están en
+[ADR-DATA-01](decisions/ADR-DATA-01-persistence-and-backfill.md).
 Al eliminar una Config Entry, `async_remove_entry` borra su Store local de
 lecturas; la limpieza es independiente para cada suministro.
 
@@ -93,13 +158,15 @@ externas de consumo. Las estimadas no se mezclan en la serie medida. Las horas
 locales ambiguas o no resueltas se conservan en la historia local, pero no se
 fuerza su conversión en un instante.
 
-El cálculo de mercado libre consulta medias horarias de las entidades
-seleccionadas en Recorder; no usa su estado actual como sustituto histórico.
-Las reglas de costes se mantienen en módulos de dominio sin peticiones de red.
-Se calculan costes/proyecciones para días completos según los componentes
-configurados; un cero registrado es dato válido, pero un valor ausente deja
-cobertura incompleta. Véanse [ADR 0004](decisions/0004-market-tariff-calculation.md)
-y [ADR 0007](decisions/0007-time-and-data-quality.md).
+El cálculo actual consulta medias horarias de las entidades seleccionadas en
+Recorder; no usa su estado actual como sustituto histórico. Las reglas de
+costes se mantienen en módulos de dominio sin peticiones de red. Hoy se
+calculan resúmenes/proyecciones del mes actual para una colección de sensores;
+un cero registrado es dato válido, pero un valor requerido ausente deja
+cobertura incompleta. Los perfiles múltiples y la serie económica de todo el
+histórico están pendientes. Véanse [ADR-ECON-01](decisions/ADR-ECON-01-market-tariff-calculation.md),
+[ADR-DATA-02](decisions/ADR-DATA-02-time-and-data-quality.md) y
+[ADR-PROD-02](decisions/ADR-PROD-02-data-and-economics.md).
 
 ### Simulación externa
 
@@ -107,7 +174,8 @@ La simulación CNMC es independiente del cálculo de mercado configurado. El
 usuario debe habilitarla por entrada y pulsar el botón; no se ejecuta durante
 la sincronización. Una curva incompleta, estimada o temporalmente ambigua no se
 convierte en una curva de ceros. El contrato de servicio aún requiere
-validación externa; véase [ADR 0002](decisions/0002-cnmc-opt-in.md).
+validación externa; véase
+[ADR-INT-02](decisions/ADR-INT-02-cnmc-opt-in.md).
 
 ## Identidad y compatibilidad
 

@@ -31,7 +31,7 @@ from custom_components.energy_data.costs.history import (
     calculate_energy_cost_summary,
     calculate_tariff_cost_summary,
 )
-from custom_components.energy_data.models import ConsumptionReading
+from custom_components.energy_data.models import ConsumptionReading, Supply
 
 STATISTIC_ID = "sensor.synthetic_hourly_energy_price"
 
@@ -55,7 +55,7 @@ def _readings_for_day(day: date, timezone: ZoneInfo) -> list[ConsumptionReading]
                 local_date=day,
                 local_time=local_time.strftime("%H:%M"),
                 consumption_kwh=Decimal("1"),
-                obtain_method="Real",
+                measurement_quality="measured",
             )
         )
     return readings
@@ -151,7 +151,12 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     coordinator = EnergyDataCoordinator(
         hass,
         entry,
-        client=object(),
+        provider=object(),
+        supply=Supply(
+            "ES0000000000000000AA",
+            "1234",
+            1,
+        ),
         cnmc_client=object(),
         timezone=timezone,
     )

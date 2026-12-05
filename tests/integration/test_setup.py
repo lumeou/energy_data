@@ -16,12 +16,12 @@ from custom_components.energy_data import (
     async_setup_entry,
     async_unload_entry,
 )
-from custom_components.energy_data.api.datadis.exceptions import (
-    DatadisAuthenticationError,
-    DatadisConnectionError,
-    DatadisError,
-    DatadisInvalidResponse,
-    DatadisRateLimitError,
+from custom_components.energy_data.api.provider import (
+    EnergyDataProviderAuthenticationError,
+    EnergyDataProviderConnectionError,
+    EnergyDataProviderError,
+    EnergyDataProviderInvalidResponseError,
+    EnergyDataProviderRateLimitError,
 )
 from custom_components.energy_data.const import (
     CONF_CUPS,
@@ -73,7 +73,10 @@ async def test_setup_entry_refreshes_coordinator_before_forwarding_platforms(
             "custom_components.energy_data.async_get_clientsession",
             return_value=object(),
         ),
-        patch("custom_components.energy_data.DatadisClient"),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            return_value=object(),
+        ),
         patch("custom_components.energy_data.CNMCClient"),
         patch(
             "custom_components.energy_data.EnergyDataCoordinator",
@@ -91,11 +94,11 @@ async def test_setup_entry_refreshes_coordinator_before_forwarding_platforms(
 @pytest.mark.parametrize(
     ("provider_error", "setup_error"),
     [
-        (DatadisAuthenticationError, ConfigEntryAuthFailed),
-        (DatadisConnectionError, ConfigEntryNotReady),
-        (DatadisInvalidResponse, ConfigEntryNotReady),
-        (DatadisRateLimitError, ConfigEntryNotReady),
-        (DatadisError, ConfigEntryNotReady),
+        (EnergyDataProviderAuthenticationError, ConfigEntryAuthFailed),
+        (EnergyDataProviderConnectionError, ConfigEntryNotReady),
+        (EnergyDataProviderInvalidResponseError, ConfigEntryNotReady),
+        (EnergyDataProviderRateLimitError, ConfigEntryNotReady),
+        (EnergyDataProviderError, ConfigEntryNotReady),
     ],
 )
 async def test_setup_entry_maps_provider_errors_to_home_assistant_recovery(
@@ -114,7 +117,10 @@ async def test_setup_entry_maps_provider_errors_to_home_assistant_recovery(
             "custom_components.energy_data.async_get_clientsession",
             return_value=object(),
         ),
-        patch("custom_components.energy_data.DatadisClient"),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            return_value=object(),
+        ),
         patch("custom_components.energy_data.CNMCClient"),
         patch(
             "custom_components.energy_data.EnergyDataCoordinator",

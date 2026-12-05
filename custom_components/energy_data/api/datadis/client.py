@@ -11,7 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from ...models import ConsumptionReading, Contract, MaximumDemand, Supply
+from ...models import (
+    ConsumptionReading,
+    Contract,
+    MaximumDemand,
+    MeasurementQuality,
+    Supply,
+)
 from .exceptions import (
     DatadisAuthenticationError,
     DatadisConnectionError,
@@ -73,6 +79,17 @@ def _required_decimal(value: Any, field: str) -> Decimal:
     if parsed is None:
         raise DatadisInvalidResponse(f"Invalid Datadis {field} value")
     return parsed
+
+
+def _measurement_quality(obtain_method: str) -> MeasurementQuality:
+    """Translate Datadis quality labels to the provider-neutral model."""
+    match obtain_method.casefold():
+        case "real":
+            return "measured"
+        case "estimated":
+            return "estimated"
+        case _:
+            return "unknown"
 
 
 def _date(value: Any, field: str, *, optional: bool = False) -> date | None:
@@ -248,7 +265,7 @@ def parse_consumption(
                 consumption_kwh=_required_decimal(
                     row["consumptionKWh"], "consumptionKWh"
                 ),
-                obtain_method=obtain_method,
+                measurement_quality=_measurement_quality(obtain_method),
                 local_occurrence=occurrences[index],
                 surplus_kwh=_decimal(
                     row.get("surplusEnergyKWh"), "surplusEnergyKWh", optional=True
@@ -349,6 +366,10 @@ class DatadisClient:
         self._password = password
         self._timezone = timezone
         self._token: str | None = None
+
+    def oldest_supported_date(self, today: date) -> date:
+        """Return the earliest date supported by the observed Datadis API."""
+        return oldest_supported_month(today)
 
     async def async_authenticate(self) -> None:
         """Obtain a Datadis bearer token."""
