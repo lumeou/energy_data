@@ -40,12 +40,13 @@ class ConsumptionReading:
 
     ``timestamp`` is the timezone-aware instant; ``local_date`` and
     ``local_time`` are that same start in local wall time. ``timestamp`` is
-    ``None`` when the local start is ambiguous or nonexistent.
+    ``None`` when the local start cannot be resolved. Source labels are kept
+    separately when the provider reports the interval end.
     """
 
     timestamp: datetime | None
     local_date: date
-    local_time: str
+    local_time: str | None
     consumption_kwh: Decimal
     measurement_quality: MeasurementQuality
     local_occurrence: int = 0
@@ -53,6 +54,8 @@ class ConsumptionReading:
     generation_kwh: Decimal | None = None
     self_consumption_kwh: Decimal | None = None
     tariff_period: str | None = None
+    source_date: date | None = None
+    source_time: str | None = None
 
     @property
     def is_real(self) -> bool:

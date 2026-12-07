@@ -81,18 +81,34 @@ uv run python -m scripts.validate_live_apis --send-cnmc --start-date YYYY-MM-DD 
 El comando también consulta Datadis antes de llegar al paso CNMC y puede
 detenerse por un rate limit; no supongas que CNMC fue llamado si el proceso
 falló antes de la confirmación. No usarlo para reintentos automáticos ni CI.
-Para reutilizar una exportación saneada `schema_version=2` (inicio de
-intervalo) sin consultar Datadis, ejecuta:
+Para revisar localmente una exportación sin hacer llamadas a Datadis ni CNMC,
+ejecuta:
+
+```powershell
+uv run python -m scripts.validate_live_apis --inspect-sanitized "$env:LOCALAPPDATA\datadis-history-2025-01.json"
+```
+
+La inspección informa el esquema y período, verifica que las etiquetas de fin
+de origen correspondan a los inicios normalizados y resume cobertura esperada,
+huecos, duplicados, horas irresueltas y calidad. También indica si la curva
+cumple los requisitos de CNMC; las lecturas no medidas se muestran como
+advertencias, sin intentar enviarlas.
+
+Para reutilizar una exportación saneada en la simulación CNMC sin consultar
+Datadis, ejecuta:
 
 ```powershell
 uv run python -m scripts.validate_live_apis --sanitized-input "$env:LOCALAPPDATA\datadis-history-2025-07.json" --send-cnmc
 ```
 
-Este modo permite reutilizar períodos mayores de dos días. Comprueba la zona,
-las marcas horarias y la cobertura completa antes de enviar. Pide localmente
-CUPS, código postal y las dos potencias contratadas mediante entrada oculta.
-La exportación sigue conteniendo lecturas privadas: no la compartas ni la
-añadas al repositorio. Revisa el resumen de datos que recibirá CNMC y confirma
+El validador escribe y solo acepta `schema_version=3`: `timestamp`,
+`local_date` y `local_time` son el inicio normalizado; `source_date` y
+`source_time` conservan las etiquetas de fin recibidas de Datadis. Este modo
+permite reutilizar períodos mayores de dos días. Comprueba la zona, las marcas
+horarias y la cobertura completa antes de enviar. Pide localmente CUPS, código
+postal y las dos potencias contratadas mediante entrada oculta. La exportación
+sigue conteniendo lecturas privadas: no la compartas ni la añadas al
+repositorio. Revisa el resumen de datos que recibirá CNMC y confirma
 escribiendo `SUBMIT-CNMC`; cancelar no hace ninguna petición al simulador. El
 estado actualizado de la última ejecución está en el
 [registro de validación](project/validation-log.md).

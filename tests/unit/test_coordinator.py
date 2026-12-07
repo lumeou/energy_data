@@ -92,15 +92,17 @@ def test_provider_store_round_trips_normalized_history() -> None:
         contracted_power_kw=(Decimal("4.6"), Decimal("4.6")),
     )
     reading = ConsumptionReading(
-        timestamp=datetime(2026, 12, 1, tzinfo=UTC),
+        timestamp=datetime(2026, 12, 1, tzinfo=ZoneInfo("Europe/Madrid")),
         local_date=date(2026, 12, 1),
-        local_time="01:00",
+        local_time="00:00",
         consumption_kwh=Decimal("0.5"),
         measurement_quality="measured",
         surplus_kwh=Decimal("0.1"),
         generation_kwh=Decimal("0.2"),
         self_consumption_kwh=Decimal("0.3"),
         tariff_period="P1",
+        source_date=date(2026, 12, 1),
+        source_time="01:00",
     )
     maximum = MaximumDemand(datetime(2026, 12, 1, tzinfo=UTC), Decimal("3.7"), "P1")
     serialized = EnergyDataCoordinator._serialize_components(
@@ -113,23 +115,25 @@ def test_provider_store_round_trips_normalized_history() -> None:
     assert coordinator._load_maximum_demand() == [maximum]
 
 
-def test_provider_store_rederives_timestamp_from_local_start_fields() -> None:
+def test_legacy_provider_store_migrates_end_labels_to_interval_starts() -> None:
     reading = ConsumptionReading(
-        timestamp=datetime(
-            2025, 4, 30, 23, tzinfo=ZoneInfo("Europe/Madrid")
-        ),
+        timestamp=datetime(2025, 4, 30, 23, tzinfo=ZoneInfo("Europe/Madrid")),
         local_date=date(2025, 4, 30),
         local_time="00:00",
         consumption_kwh=Decimal("0.5"),
         measurement_quality="measured",
     )
     serialized = EnergyDataCoordinator._serialize_components([], [reading], [])
+    serialized.pop("consumption_time_role")
     coordinator = _coordinator_with_store(serialized)
 
     restored = coordinator._load_consumption()[0]
 
     assert restored.timestamp is not None
-    assert restored.timestamp.isoformat() == "2025-04-30T00:00:00+02:00"
+    assert restored.timestamp.isoformat() == "2025-04-30T23:00:00+02:00"
+    assert restored.local_time == "23:00"
+    assert restored.source_date == date(2025, 4, 30)
+    assert restored.source_time == "00:00"
 
 
 def test_provider_store_migrates_legacy_obtain_method_quality() -> None:

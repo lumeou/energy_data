@@ -2,7 +2,7 @@
 
 **Fuente de verdad del trabajo pendiente:** este documento.
 
-**Última revisión:** 2026-12-05
+**Última revisión:** 2026-12-07
 
 Este roadmap reemplaza el borrador de alcance y ejecución. Describe el estado
 observado del código, los gates de aceptación y el trabajo restante; no es una
@@ -39,8 +39,8 @@ reanudar las validaciones live bloqueadas.
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
 | 1 | HIST-01 | Hecho | Exponer costes y métricas horarios, diarios y mensuales por perfil sobre el histórico local; cobertura explícita, acción con respuesta y estadísticas de Recorder. Depende de TAR-06. |
-| 2 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
-| 3 | GATE-CNMC | Prueba inicial realizada | Una simulación con el export completo de julio devolvió una estimación. Confirma la carga y respuesta, no la paridad con factura ni la semántica horaria de Datadis. Nuevos envíos requieren autorización explícita en el momento de la prueba. |
+| 2 | GATE-DATADIS | Prueba inicial realizada | El usuario comunicó una descarga de agosto exitosa y autorizó contrastar una muestra del 2025-08-01: las etiquetas web de fin `01:00`–`24:00` coinciden con la API, que representa el cierre `24:00` como `00:00` en la misma fecha. Evidencia limitada a una muestra/suministro; no confirma límites históricos, rate limit, contratos, demanda máxima, otras distribuidoras ni instalación real. Si vuelve a ocurrir un 429, detener reintentos y esperar indicación. |
+| 3 | GATE-CNMC | Repetición con export corregido completada; gate parcial | CNMC aceptó el export v3 de julio y completó la estimación. La comparación web/API de agosto y la regresión offline parser→CSV CNMC respaldan el mapeo temporal; esto no acredita paridad con factura, otros períodos, días DST ni límites/retención. Véase [registro de validación](validation-log.md). |
 
 La cola contiene la ruta local prioritaria y los gates externos, no un
 historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
@@ -217,10 +217,10 @@ acción explícita siguen siendo restricciones del MVP. Véase
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
-| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. Confirmar si `timeCurve.date/time` marca el inicio del intervalo: el adaptador lo asume provisionalmente; la documentación pública consultada solo describe agregados horarios `mi1`–`mi25`. Antes de reutilizar historia importada con la interpretación anterior, definir migración de estadísticas de Recorder. |
+| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. Una comparación web/API confirma etiquetas de fin en una muestra: el adaptador las normaliza a inicio y conserva `source_date/source_time`. Verificar otras distribuidoras y evaluar las estadísticas de Recorder que, si existen, se importaron antes de esta corrección. |
 | EXT-02 | En espera | Confirmar ventana histórica y comportamiento de consulta multimensual con una petición permitida; anotar el límite observado, sin repetir llamadas durante un rate limit. |
 | EXT-03 | Pendiente | Confirmar términos de uso, MFA/reauth, cadencia de publicación y límites de consulta directamente con fuentes autorizadas. |
-| EXT-04 | En curso | Una simulación controlada de julio con el export local completó carga y cálculo CNMC, sin reconsultar Datadis. Falta validar semántica de la curva frente a la API, DST, límites/retención y, si se busca precisión económica, contrastar con una factura conocida. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
+| EXT-04 | En curso | La simulación controlada de julio con export corregido v3 completó carga y cálculo CNMC, sin reconsultar Datadis. La semántica de etiquetas se contrastó con una muestra web/API de agosto y el mapeo parser→CSV tiene regresión offline. `--inspect-sanitized` audita esquema, mapeo y cobertura de exports v3 sin red e informa la aptitud CNMC sin transmitir. Siguen sin validarse otros períodos, días DST, límites/retención y paridad con una factura conocida. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
 | EXT-05 | Pendiente | Reunir fixtures reales saneados de respuestas representativas por distribuidora y completar la matriz de campos/unidades; no incorporar CUPS, credenciales ni datos de cuenta. |
 
 ### 5. Distribución y mantenimiento
@@ -245,14 +245,17 @@ acción explícita siguen siendo restricciones del MVP. Véase
 
 ## Bloqueos y dependencias
 
-1. **Rate limit Datadis:** la validación del 2026-12-05 obtuvo suministros y
-   contratos, pero la petición de consumo recibió HTTP 429. No se llamó a CNMC.
-   No se deben repetir llamadas hasta que el usuario decida reintentar una vez
-   que haya pasado el cooldown aplicable.
-2. **Datos completos para CNMC:** la muestra de julio cumple el recuento
-   horario y calidad medidos requeridos por el validador, bajo la hipótesis
-   temporal actual. La semántica privada de `date/time` sigue sin confirmación
-   (EXT-01); las horas irresueltas de otras curvas pueden impedir su uso.
+1. **Rate limit Datadis:** el 2026-12-05 la petición de consumo recibió HTTP
+   429 después de obtener suministros y contratos. El usuario informó después
+   que una descarga de consumo de agosto de 2025 terminó correctamente. Esto
+   confirma que esa consulta respondió, pero no determina la causa ni el
+   cooldown del 429 anterior. Si vuelve a ocurrir un 429, detener los intentos;
+   las pruebas live futuras siguen requiriendo decisión explícita del usuario.
+2. **Precisión y límites CNMC:** el export corregido de julio fue aceptado y
+   produjo una estimación. Esto verifica el flujo para esa curva, no la paridad
+   con una factura ni el comportamiento ante días DST, otros períodos o límites
+   de retención/consulta. Las horas irresueltas por DST pueden impedir usar
+   ciertas curvas; cualquier nuevo envío live requiere autorización explícita.
 3. **Calidad de factura:** no se puede prometer paridad exacta hasta acordar
    redondeos y comprobar las bases fiscales frente a importes conocidos.
 4. **Distribución:** HACS es el canal inicial decidido, pero no publicar ni

@@ -67,7 +67,7 @@ from .costs.tariff_profiles import (
     ConfiguredTariffProfile,
     parse_configured_tariff_profiles,
 )
-from .local_time import resolve_local_datetime
+from .local_time import resolve_interval_start_from_end_label
 from .models import (
     ConsumptionReading,
     Contract,
@@ -650,26 +650,78 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         ]
 
     def _load_consumption(self) -> list[ConsumptionReading]:
-        """Restore consumption and derive interval starts from local fields."""
+        """Restore normalized starts, migrating stores with end-time labels."""
         if not self._stored:
             return []
+        time_role = self._stored.get("consumption_time_role")
+        if time_role not in (None, "interval_start"):
+            raise ValueError("Stored consumption time role is invalid")
+        legacy_end_labels = time_role is None
         readings: list[ConsumptionReading] = []
         for item in self._stored.get("consumption", []):
-            local_date = date.fromisoformat(item["local_date"])
-            local_time = item["local_time"]
-            if not isinstance(local_time, str):
-                raise ValueError("Stored consumption local_time is invalid")
-            parsed_time = time.fromisoformat(local_time)
-            if (
-                parsed_time.tzinfo is not None
-                or parsed_time.minute != 0
-                or parsed_time.second != 0
-                or parsed_time.microsecond != 0
-            ):
-                raise ValueError("Stored consumption local_time is invalid")
-            timestamp, _ = resolve_local_datetime(
-                datetime.combine(local_date, parsed_time), self.timezone
-            )
+            stored_date = date.fromisoformat(item["local_date"])
+            stored_time = item["local_time"]
+            if legacy_end_labels:
+                if not isinstance(stored_time, str):
+                    raise ValueError("Stored consumption local_time is invalid")
+                timestamp, _ = resolve_interval_start_from_end_label(
+                    stored_date, stored_time, self.timezone
+                )
+                source_date = stored_date
+                source_time = stored_time
+                local_date = (
+                    timestamp.astimezone(self.timezone).date()
+                    if timestamp is not None
+                    else source_date
+                )
+                local_time = (
+                    timestamp.astimezone(self.timezone).strftime("%H:%M")
+                    if timestamp is not None
+                    else None
+                )
+            else:
+                local_date = stored_date
+                if stored_time is not None and not isinstance(stored_time, str):
+                    raise ValueError("Stored consumption local_time is invalid")
+                local_time = stored_time
+                raw_timestamp = item.get("timestamp")
+                if raw_timestamp is None:
+                    timestamp = None
+                elif isinstance(raw_timestamp, str):
+                    timestamp = datetime.fromisoformat(raw_timestamp)
+                    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                        raise ValueError("Stored consumption timestamp is invalid")
+                    local_timestamp = timestamp.astimezone(self.timezone)
+                    if (
+                        local_time is None
+                        or local_timestamp.date() != local_date
+                        or local_timestamp.strftime("%H:%M") != local_time
+                    ):
+                        raise ValueError(
+                            "Stored consumption timestamp does not match local start"
+                        )
+                else:
+                    raise ValueError("Stored consumption timestamp is invalid")
+
+                raw_source_date = item.get("source_date")
+                raw_source_time = item.get("source_time")
+                if raw_source_date is None and raw_source_time is None:
+                    source_date = None
+                    source_time = None
+                elif isinstance(raw_source_date, str) and isinstance(
+                    raw_source_time, str
+                ):
+                    source_date = date.fromisoformat(raw_source_date)
+                    source_time = raw_source_time
+                    expected_start, _ = resolve_interval_start_from_end_label(
+                        source_date, source_time, self.timezone
+                    )
+                    if expected_start != timestamp:
+                        raise ValueError(
+                            "Stored source label does not match local start"
+                        )
+                else:
+                    raise ValueError("Stored consumption source label is invalid")
             readings.append(
                 ConsumptionReading(
                     timestamp=timestamp,
@@ -688,6 +740,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     if item["self_consumption_kwh"] is not None
                     else None,
                     tariff_period=item["tariff_period"],
+                    source_date=source_date,
+                    source_time=source_time,
                 )
             )
         return readings
@@ -730,11 +784,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         old: list[ConsumptionReading], new: list[ConsumptionReading]
     ) -> list[ConsumptionReading]:
         """Replace overlapping records idempotently."""
-        updated_local_times = {(item.local_date, item.local_time) for item in new}
+        updated_identities = {
+            EnergyDataCoordinator._consumption_identity(item) for item in new
+        }
         merged = {
             EnergyDataCoordinator._consumption_key(item): item
             for item in old
-            if (item.local_date, item.local_time) not in updated_local_times
+            if EnergyDataCoordinator._consumption_identity(item)
+            not in updated_identities
         }
         merged.update(
             {EnergyDataCoordinator._consumption_key(item): item for item in new}
@@ -753,7 +810,22 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         """Build a stable key that retains unresolved daylight-saving rows."""
         if item.timestamp is not None:
             return item.timestamp.isoformat()
+        if item.source_date is not None and item.source_time is not None:
+            return (
+                f"unresolved:{item.source_date}:{item.source_time}:"
+                f"{item.local_occurrence}"
+            )
         return f"unresolved:{item.local_date}:{item.local_time}:{item.local_occurrence}"
+
+    @staticmethod
+    def _consumption_identity(item: ConsumptionReading) -> str:
+        """Identify overlapping provider labels across resolved/unresolved updates."""
+        if item.source_date is not None and item.source_time is not None:
+            return (
+                f"source:{item.source_date}:{item.source_time}:"
+                f"{item.local_occurrence}"
+            )
+        return f"local:{item.local_date}:{item.local_time}:{item.local_occurrence}"
 
     @staticmethod
     def _merge_maximum(
@@ -831,6 +903,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
     ) -> dict[str, Any]:
         """Serialize normalized provider data without credentials or raw payloads."""
         return {
+            "consumption_time_role": "interval_start",
             "contracts": [
                 {
                     "start_date": item.start_date.isoformat()
@@ -850,6 +923,12 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     "timestamp": item.timestamp.isoformat() if item.timestamp else None,
                     "local_date": item.local_date.isoformat(),
                     "local_time": item.local_time,
+                    "source_date": (
+                        item.source_date.isoformat()
+                        if item.source_date is not None
+                        else None
+                    ),
+                    "source_time": item.source_time,
                     "local_occurrence": item.local_occurrence,
                     "consumption_kwh": str(item.consumption_kwh),
                     "measurement_quality": item.measurement_quality,

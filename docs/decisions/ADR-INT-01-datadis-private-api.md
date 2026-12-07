@@ -1,7 +1,7 @@
 # ADR-INT-01: Adaptador para la API privada de Datadis
 
 - **Estado:** aceptada para implementación experimental; validación real parcial
-- **Fecha:** 2026-12-04
+- **Fecha:** 2026-12-07
 
 ## Contexto
 
@@ -26,7 +26,7 @@ Solo los datos con estructura y calidad validadas se normalizarán. Campos opcio
 ## Consecuencias y límites
 
 - El adaptador puede dejar de funcionar si Datadis cambia o bloquea su API privada; no se puede prometer compatibilidad oficial.
-- Una muestra saneada observó etiquetas `01:00`–`23:00` seguidas de `00:00` por fecha. Esa secuencia no determina por sí sola si `timeCurve.date/time` marca inicio o fin: el `timestamp` de las exportaciones normalizadas lo calculaba el propio adaptador. La implementación actual trata esas etiquetas como inicio provisionalmente; véase [ADR-DATA-02](ADR-DATA-02-time-and-data-quality.md) y el [registro de validación](../project/validation-log.md).
+- Una comparación autorizada de la descarga web del 2025-08-01 con la exportación normalizada de la API confirmó para esa muestra que `timeCurve.date/time` marca el fin: 13 valores no vacíos coincidieron en la misma fecha/hora y la fila web `24:00` coincidió con la fila API `00:00` de la misma fecha. El adaptador convierte esos finales a inicios internos y conserva las etiquetas de origen. Esto no es un contrato oficial ni confirma el comportamiento de otras distribuidoras; véase [ADR-DATA-02](ADR-DATA-02-time-and-data-quality.md) y el [registro de validación](../project/validation-log.md).
 - Una referencia comunitaria documenta un `429` para repetir una consulta en 24 horas, pero no es documentación oficial ni confirma que la regla se aplique a todos los endpoints. La consulta de consumo observada usa meses; cambiar el día dentro del mismo mes no cambia sus parámetros. Una ejecución anterior de la utilidad no identificaba el endpoint que falló; ahora informa cada llamada y permite aislar consumo en otro mes. En la ejecución del 2026-12-05, la salida identificó un `429` en consumo después de obtener contratos; la prueba se detuvo antes de CNMC.
 - MFA, condiciones de uso, frecuencia de publicación, límite histórico y ventana exacta de rate limits siguen sin confirmación directa. Datadis no envió `Retry-After` en los `429` observados; el cliente ya no interpreta esa cabecera.
 - Las capacidades no verificadas no se presentarán como sensores disponibles ni como lecturas de cero.

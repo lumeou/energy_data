@@ -86,7 +86,10 @@ def test_missing_optional_consumption_fields_stay_missing() -> None:
 
     assert readings[0].consumption_kwh == Decimal("0.24")
     assert readings[0].timestamp is not None
-    assert readings[0].timestamp.isoformat() == "2026-12-01T01:00:00+01:00"
+    assert readings[0].timestamp.isoformat() == "2026-12-01T00:00:00+01:00"
+    assert readings[0].local_time == "00:00"
+    assert readings[0].source_date == date(2026, 12, 1)
+    assert readings[0].source_time == "01:00"
     assert readings[0].surplus_kwh is None
     assert readings[0].generation_kwh is None
     assert readings[0].is_real
@@ -108,7 +111,7 @@ def test_provider_quality_labels_are_normalized(
     assert reading.measurement_quality == expected_quality
 
 
-def test_midnight_label_is_the_interval_start() -> None:
+def test_midnight_end_label_is_stored_as_the_previous_hour_start() -> None:
     reading = parse_consumption(
         {
             "timeCurve": [
@@ -124,21 +127,37 @@ def test_midnight_label_is_the_interval_start() -> None:
     )[0]
 
     assert reading.local_date == date(2026, 12, 3)
-    assert reading.local_time == "00:00"
+    assert reading.local_time == "23:00"
     assert reading.timestamp is not None
-    assert reading.timestamp.isoformat() == "2026-12-03T00:00:00+01:00"
-    local_timestamp = reading.timestamp.astimezone(ZoneInfo("Europe/Madrid"))
-    assert local_timestamp.date() == reading.local_date
-    assert local_timestamp.strftime("%H:%M") == reading.local_time
+    assert reading.timestamp.isoformat() == "2026-12-03T23:00:00+01:00"
+    assert reading.source_date == date(2026, 12, 3)
+    assert reading.source_time == "00:00"
     assert reading.measurement_quality == "measured"
 
 
-def test_local_start_labels_form_a_sequence_across_dates() -> None:
+def test_web_24_label_matches_datadis_midnight_end_alias() -> None:
+    reading = parse_consumption(
+        {
+            "timeCurve": [
+                _consumption_row(date="2025/08/01", time="24:00"),
+            ]
+        },
+        ZoneInfo("Europe/Madrid"),
+    )[0]
+
+    assert reading.timestamp is not None
+    assert reading.timestamp.isoformat() == "2025-08-01T23:00:00+02:00"
+    assert reading.local_date == date(2025, 8, 1)
+    assert reading.local_time == "23:00"
+    assert reading.source_time == "24:00"
+
+
+def test_end_labels_form_contiguous_interval_starts_across_dates() -> None:
     readings = parse_consumption(
         {
             "timeCurve": [
                 _consumption_row(date="2025/01/01", time="23:00"),
-                _consumption_row(date="2025/01/02", time="00:00"),
+                _consumption_row(date="2025/01/01", time="00:00"),
                 _consumption_row(date="2025/01/02", time="01:00"),
             ]
         },
@@ -150,20 +169,20 @@ def test_local_start_labels_form_a_sequence_across_dates() -> None:
         for reading in readings
         if reading.timestamp is not None
     ] == [
+        "2025-01-01T22:00:00+01:00",
         "2025-01-01T23:00:00+01:00",
         "2025-01-02T00:00:00+01:00",
-        "2025-01-02T01:00:00+01:00",
     ]
 
 
 @pytest.mark.parametrize(
     ("record_date", "expected_timestamp"),
     [
-        ("2026/03/29", "2026-03-29T00:00:00+01:00"),
-        ("2026/10/25", "2026-10-25T00:00:00+02:00"),
+        ("2026/03/29", "2026-03-29T23:00:00+02:00"),
+        ("2026/10/25", "2026-10-25T23:00:00+01:00"),
     ],
 )
-def test_midnight_start_uses_local_timezone_across_dst(
+def test_midnight_end_label_uses_local_timezone_across_dst(
     record_date: str, expected_timestamp: str
 ) -> None:
     reading = parse_consumption(
@@ -192,7 +211,7 @@ def test_duplicate_midnight_boundaries_are_rejected_as_duplicate_intervals() -> 
         )
 
 
-def test_ambiguous_single_fall_back_start_has_no_guessed_timestamp() -> None:
+def test_ambiguous_single_fall_back_end_has_no_guessed_timestamp() -> None:
     reading = parse_consumption(
         {
             "timeCurve": [
@@ -208,28 +227,32 @@ def test_ambiguous_single_fall_back_start_has_no_guessed_timestamp() -> None:
     )[0]
 
     assert reading.timestamp is None
+    assert reading.local_time is None
+    assert reading.source_time == "02:00"
 
 
-def test_valid_spring_forward_start_resolves_at_the_reported_time() -> None:
+def test_spring_forward_end_label_resolves_to_real_start_instant() -> None:
     reading = parse_consumption(
         {"timeCurve": [_consumption_row(date="2025/03/30", time="03:00")]},
         ZoneInfo("Europe/Madrid"),
     )[0]
 
     assert reading.timestamp is not None
-    assert reading.timestamp.isoformat() == "2025-03-30T03:00:00+02:00"
+    assert reading.timestamp.isoformat() == "2025-03-30T01:00:00+01:00"
+    assert reading.local_time == "01:00"
 
 
-def test_nonexistent_spring_forward_start_has_no_guessed_timestamp() -> None:
+def test_nonexistent_spring_forward_end_has_no_guessed_timestamp() -> None:
     reading = parse_consumption(
         {"timeCurve": [_consumption_row(date="2025/03/30", time="02:00")]},
         ZoneInfo("Europe/Madrid"),
     )[0]
 
     assert reading.timestamp is None
+    assert reading.local_time is None
 
 
-def test_duplicate_nonexistent_spring_forward_starts_are_rejected() -> None:
+def test_duplicate_nonexistent_spring_forward_end_labels_are_rejected() -> None:
     row = _consumption_row(date="2026/03/29", time="02:00")
 
     with pytest.raises(
@@ -238,7 +261,7 @@ def test_duplicate_nonexistent_spring_forward_starts_are_rejected() -> None:
         parse_consumption({"timeCurve": [row, row]}, ZoneInfo("Europe/Madrid"))
 
 
-def test_two_fall_back_rows_keep_distinct_occurrences_without_guessed_instants() -> (
+def test_two_fall_back_end_labels_keep_occurrences_without_guessed_instants() -> (
     None
 ):
     readings = parse_consumption(
@@ -263,11 +286,13 @@ def test_two_fall_back_rows_keep_distinct_occurrences_without_guessed_instants()
 
     assert readings[0].timestamp is None
     assert readings[1].timestamp is None
+    assert readings[0].local_time is None
+    assert readings[1].local_time is None
     assert readings[0].local_occurrence == 0
     assert readings[1].local_occurrence == 1
 
 
-def test_more_than_two_fall_back_rows_are_rejected() -> None:
+def test_more_than_two_fall_back_end_labels_are_rejected() -> None:
     row = _consumption_row(date="2026/10/25", time="02:00")
 
     with pytest.raises(
@@ -279,7 +304,7 @@ def test_more_than_two_fall_back_rows_are_rejected() -> None:
         )
 
 
-def test_unambiguous_start_after_fall_back_resolves_late_fold() -> None:
+def test_unambiguous_end_after_fall_back_resolves_correct_start_fold() -> None:
     reading = parse_consumption(
         {
             "timeCurve": [
@@ -290,7 +315,8 @@ def test_unambiguous_start_after_fall_back_resolves_late_fold() -> None:
     )[0]
 
     assert reading.timestamp is not None
-    assert reading.timestamp.isoformat() == "2026-10-25T03:00:00+01:00"
+    assert reading.timestamp.isoformat() == "2026-10-25T02:00:00+01:00"
+    assert reading.local_time == "02:00"
 
 
 def test_invalid_required_field_is_surfaced() -> None:

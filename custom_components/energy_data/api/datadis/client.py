@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import defaultdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from ...local_time import resolve_local_datetime
+from ...local_time import resolve_interval_start_from_end_label
 from ...models import (
     ConsumptionReading,
     Contract,
@@ -105,29 +105,24 @@ def _date(value: Any, field: str, *, optional: bool = False) -> date | None:
         raise DatadisInvalidResponse(f"Invalid Datadis {field} value") from None
 
 
-def _local_start(
+def _local_interval_start(
     record_date: date, raw_time: Any, timezone: ZoneInfo
-) -> tuple[datetime | None, str, bool]:
-    """Resolve an interval's local start without guessing DST folds."""
+) -> tuple[datetime | None, str | None, bool]:
+    """Resolve an interval start from Datadis' local end-time label."""
     if not isinstance(raw_time, str):
         raise DatadisInvalidResponse("Invalid Datadis consumption time")
     try:
-        parsed = time.fromisoformat(raw_time)
+        interval_start, is_ambiguous = resolve_interval_start_from_end_label(
+            record_date, raw_time, timezone
+        )
     except ValueError:
         raise DatadisInvalidResponse("Invalid Datadis consumption time") from None
-    if (
-        parsed.tzinfo is not None
-        or parsed.minute != 0
-        or parsed.second != 0
-        or parsed.microsecond != 0
-    ):
-        raise DatadisInvalidResponse("Invalid Datadis consumption time")
-    local_time = parsed.strftime("%H:%M")
-    if parsed.hour > 24:
-        raise DatadisInvalidResponse("Unsupported Datadis consumption time")
-    local_start = datetime.combine(record_date, parsed)
-    timestamp, is_ambiguous = resolve_local_datetime(local_start, timezone)
-    return timestamp, local_time, is_ambiguous
+    local_time = (
+        interval_start.astimezone(timezone).strftime("%H:%M")
+        if interval_start is not None
+        else None
+    )
+    return interval_start, local_time, is_ambiguous
 
 
 def parse_supplies(payload: dict[str, Any]) -> list[Supply]:
@@ -197,7 +192,7 @@ def parse_consumption(
     """Normalize hourly import and optional export readings."""
     rows = _object_list(payload, "timeCurve")
     parsed_rows: list[
-        tuple[dict[str, Any], date, datetime | None, str, bool]
+        tuple[dict[str, Any], date, datetime | None, str | None, bool, str]
     ] = []
     for row in rows:
         required = ("date", "time", "consumptionKWh", "obtainMethod")
@@ -205,11 +200,11 @@ def parse_consumption(
             raise DatadisInvalidResponse("Datadis reading is missing required fields")
         local_date = _date(row["date"], "date")
         assert local_date is not None
-        interval_start, local_time, ambiguous_start = _local_start(
+        interval_start, local_time, ambiguous_end = _local_interval_start(
             local_date, row["time"], timezone
         )
         parsed_rows.append(
-            (row, local_date, interval_start, local_time, ambiguous_start)
+            (row, local_date, interval_start, local_time, ambiguous_end, row["time"])
         )
 
     duplicates: dict[datetime, list[int]] = defaultdict(list)
@@ -221,13 +216,14 @@ def parse_consumption(
         _,
         local_date,
         interval_start,
-        local_time,
-        ambiguous_start,
+        _,
+        ambiguous_end,
+        source_time,
     ) in enumerate(parsed_rows):
         if interval_start is None:
-            label = (local_date, local_time)
+            label = (local_date, source_time)
             unresolved[label].append(index)
-            if ambiguous_start:
+            if ambiguous_end:
                 ambiguous_labels.add(label)
             continue
         duplicates[interval_start.astimezone(UTC)].append(index)
@@ -251,10 +247,22 @@ def parse_consumption(
             occurrences[index] = 0
 
     readings: list[ConsumptionReading] = []
-    for index, (row, local_date, _, local_time, _) in enumerate(parsed_rows):
+    for index, (
+        row,
+        source_date,
+        interval_start,
+        local_time,
+        _,
+        source_time,
+    ) in enumerate(parsed_rows):
         obtain_method = row["obtainMethod"]
         if not isinstance(obtain_method, str) or not obtain_method:
             raise DatadisInvalidResponse("Invalid Datadis obtainMethod")
+        local_date = (
+            interval_start.astimezone(timezone).date()
+            if interval_start is not None
+            else source_date
+        )
         readings.append(
             ConsumptionReading(
                 timestamp=timestamps[index],
@@ -277,6 +285,8 @@ def parse_consumption(
                     optional=True,
                 ),
                 tariff_period=_optional_period(row),
+                source_date=source_date,
+                source_time=source_time,
             )
         )
     return readings

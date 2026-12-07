@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import json
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from getpass import getpass
 from pathlib import Path
@@ -22,7 +22,13 @@ from custom_components.energy_data.api.cnmc.client import (
 from custom_components.energy_data.api.cnmc.exceptions import CNMCError
 from custom_components.energy_data.api.datadis.client import DatadisClient
 from custom_components.energy_data.api.datadis.exceptions import DatadisError
-from custom_components.energy_data.models import ConsumptionReading
+from custom_components.energy_data.local_time import (
+    resolve_interval_start_from_end_label,
+)
+from custom_components.energy_data.models import (
+    ConsumptionReading,
+    MeasurementQuality,
+)
 
 if TYPE_CHECKING:
     from custom_components.energy_data.models import Supply
@@ -34,8 +40,8 @@ def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Validate Datadis locally or submit an explicitly selected "
-            "sanitized export to CNMC. Datadis data is not saved unless "
-            "--save-sanitized is provided."
+            "sanitized export to CNMC, or inspect an export offline. Datadis "
+            "data is not saved unless --save-sanitized is provided."
         )
     )
     parser.add_argument(
@@ -84,8 +90,17 @@ def _arguments() -> argparse.Namespace:
         type=Path,
         metavar="PATH",
         help=(
-            "Use an existing schema-v2 sanitized export as the CNMC curve "
-            "without making any Datadis requests; requires --send-cnmc."
+            "Submit a schema-v3 export to the CNMC simulator without making "
+            "Datadis requests; requires --send-cnmc."
+        ),
+    )
+    parser.add_argument(
+        "--inspect-sanitized",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Inspect a schema-v3 export offline; no Datadis or CNMC requests "
+            "are made."
         ),
     )
     args = parser.parse_args()
@@ -98,6 +113,17 @@ def _arguments() -> argparse.Namespace:
             parser.error("--consumption-only requires an explicit date range.")
         if args.send_cnmc:
             parser.error("--consumption-only cannot be combined with --send-cnmc.")
+    if args.inspect_sanitized is not None and (
+        args.send_cnmc
+        or args.start_date is not None
+        or args.end_date is not None
+        or args.consumption_only
+        or args.save_sanitized is not None
+        or args.sanitized_input is not None
+    ):
+        parser.error(
+            "--inspect-sanitized cannot be combined with other validation options."
+        )
     if args.sanitized_input is not None:
         if not args.send_cnmc:
             parser.error("--sanitized-input requires --send-cnmc.")
@@ -127,19 +153,20 @@ def _arguments() -> argparse.Namespace:
     return args
 
 
-def _load_sanitized_input(
+def _load_sanitized_export(
     path: Path,
 ) -> tuple[list[ConsumptionReading], date, date]:
-    """Load a schema-v2 local export whose timestamps explicitly mark starts."""
+    """Load and structurally validate a schema-3 normalized export."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         raise ValueError("Unable to read the sanitized input file.") from None
+    if not isinstance(payload, dict) or payload.get("timezone") != "Europe/Madrid":
+        raise ValueError("The input is not a supported interval-start export.")
     if (
-        not isinstance(payload, dict)
-        or payload.get("schema_version") != 2
-        or payload.get("timezone") != "Europe/Madrid"
+        payload.get("schema_version") != 3
         or payload.get("timestamp_role") != "interval_start"
+        or payload.get("source_time_role") != "interval_end"
     ):
         raise ValueError("The input is not a supported interval-start export.")
 
@@ -173,25 +200,21 @@ def _load_sanitized_input(
         raw_time = row.get("local_time")
         raw_timestamp = row.get("timestamp")
         raw_consumption = row.get("consumption_kwh")
+        raw_quality = row.get("quality")
         occurrence = row.get("local_occurrence")
         if (
             not isinstance(raw_date, str)
-            or not isinstance(raw_time, str)
-            or not isinstance(raw_timestamp, str)
-            or row.get("quality") != "measured"
+            or raw_quality
+            not in ("measured", "estimated", "unknown", "unresolved_time")
             or isinstance(occurrence, bool)
             or not isinstance(occurrence, int)
-            or occurrence != 0
+            or occurrence < 0
             or isinstance(raw_consumption, bool)
             or raw_consumption is None
         ):
-            raise ValueError(
-                "CNMC input must contain only measured, resolved hourly readings."
-            )
+            raise ValueError("The sanitized input contains an invalid reading.")
         try:
             local_date = date.fromisoformat(raw_date)
-            parsed_time = time.fromisoformat(raw_time)
-            timestamp = datetime.fromisoformat(raw_timestamp)
             consumption = Decimal(str(raw_consumption))
         except (ValueError, InvalidOperation):
             raise ValueError(
@@ -199,35 +222,279 @@ def _load_sanitized_input(
             ) from None
         if (
             local_date.isoformat() != raw_date
-            or parsed_time.strftime("%H:%M") != raw_time
-            or parsed_time.second != 0
-            or parsed_time.microsecond != 0
-            or parsed_time.tzinfo is not None
-            or timestamp.tzinfo is None
-            or timestamp.utcoffset() is None
             or not consumption.is_finite()
             or consumption < 0
-            or not start_date <= local_date <= end_date
         ):
             raise ValueError("The sanitized input contains an invalid reading.")
-        local_timestamp = timestamp.astimezone(TIME_ZONE)
-        if (
-            local_timestamp.date() != local_date
-            or local_timestamp.strftime("%H:%M") != raw_time
-        ):
+
+        if raw_timestamp is None:
+            if raw_quality != "unresolved_time" or raw_time is not None:
+                raise ValueError("The sanitized input contains an invalid reading.")
+            timestamp = None
+            local_time = None
+            local_timestamp = None
+        elif isinstance(raw_timestamp, str) and isinstance(raw_time, str):
+            try:
+                timestamp = datetime.fromisoformat(raw_timestamp)
+            except ValueError:
+                raise ValueError(
+                    "The sanitized input contains an invalid reading."
+                ) from None
+            if (
+                timestamp.tzinfo is None
+                or timestamp.utcoffset() is None
+                or raw_quality == "unresolved_time"
+            ):
+                raise ValueError("The sanitized input contains an invalid reading.")
+            local_timestamp = timestamp.astimezone(TIME_ZONE)
+            local_time = raw_time
+            if (
+                local_timestamp.date() != local_date
+                or local_timestamp.strftime("%H:%M") != local_time
+                or local_timestamp.minute != 0
+                or local_timestamp.second != 0
+                or local_timestamp.microsecond != 0
+            ):
+                raise ValueError(
+                    "Each timestamp must match its local date and time "
+                    "in Europe/Madrid."
+                )
+        else:
+            raise ValueError("The sanitized input contains an invalid reading.")
+
+        raw_source_date = row.get("source_date")
+        raw_source_time = row.get("source_time")
+        if raw_source_date is None and raw_source_time is None:
+            source_date = None
+            source_time = None
+        elif isinstance(raw_source_date, str) and isinstance(raw_source_time, str):
+            try:
+                source_date = date.fromisoformat(raw_source_date)
+                if source_date.isoformat() != raw_source_date:
+                    raise ValueError
+                source_start, ambiguous_end = (
+                    resolve_interval_start_from_end_label(
+                        source_date, raw_source_time, TIME_ZONE
+                    )
+                )
+            except ValueError:
+                raise ValueError(
+                    "The sanitized input contains an invalid source label."
+                ) from None
+            if (
+                (
+                    local_timestamp is not None
+                    and (ambiguous_end or source_start != local_timestamp)
+                )
+                or (
+                    local_timestamp is None
+                    and (source_start is not None or local_date != source_date)
+                )
+            ):
+                raise ValueError(
+                    "The source end label does not match the normalized start."
+                )
+            source_time = raw_source_time
+        else:
             raise ValueError(
-                "Each timestamp must match its local date and time in Europe/Madrid."
+                "The sanitized input contains an invalid source label."
             )
+
+        if not start_date <= local_date <= end_date:
+            raise ValueError("The sanitized input contains an invalid reading.")
+        measurement_quality: MeasurementQuality
+        match raw_quality:
+            case "unresolved_time":
+                measurement_quality = "unknown"
+            case "measured":
+                measurement_quality = "measured"
+            case "estimated":
+                measurement_quality = "estimated"
+            case "unknown":
+                measurement_quality = "unknown"
+            case _:
+                raise ValueError("The sanitized input contains an invalid reading.")
         readings.append(
             ConsumptionReading(
                 timestamp=local_timestamp,
                 local_date=local_date,
-                local_time=raw_time,
+                local_time=local_time,
                 consumption_kwh=consumption,
-                measurement_quality="measured",
+                measurement_quality=measurement_quality,
+                local_occurrence=occurrence,
+                source_date=source_date,
+                source_time=source_time,
             )
         )
     return readings, start_date, end_date
+
+
+def _load_sanitized_input(
+    path: Path,
+) -> tuple[list[ConsumptionReading], date, date]:
+    """Load an export that is suitable for the CNMC measured curve."""
+    readings, start_date, end_date = _load_sanitized_export(path)
+    if any(
+        reading.timestamp is None
+        or reading.measurement_quality != "measured"
+        or reading.local_occurrence != 0
+        for reading in readings
+    ):
+        raise ValueError(
+            "CNMC input must contain only measured, resolved hourly readings."
+        )
+    return readings, start_date, end_date
+
+
+def _expected_hourly_starts(day: date) -> set[datetime]:
+    """Build the expected UTC interval starts for one local day."""
+    local_start = datetime.combine(day, time.min, TIME_ZONE).astimezone(UTC)
+    local_end = datetime.combine(
+        day + timedelta(days=1), time.min, TIME_ZONE
+    ).astimezone(UTC)
+    starts: set[datetime] = set()
+    current = local_start
+    while current < local_end:
+        starts.add(current)
+        current += timedelta(hours=1)
+    return starts
+
+
+def _inspect_sanitized_export(path: Path) -> None:
+    """Report export integrity and CNMC readiness without network access."""
+    readings, start_date, end_date = _load_sanitized_export(path)
+    expected_by_day: dict[date, set[datetime]] = {}
+    actual_by_day: dict[date, Counter[datetime]] = {}
+    unresolved_by_day: Counter[date] = Counter()
+    quality_by_day: dict[date, Counter[str]] = {}
+
+    for offset in range((end_date - start_date).days + 1):
+        day = start_date + timedelta(days=offset)
+        expected_by_day[day] = _expected_hourly_starts(day)
+        actual_by_day[day] = Counter()
+        quality_by_day[day] = Counter()
+
+    for reading in readings:
+        quality_by_day[reading.local_date][reading.quality] += 1
+        if reading.timestamp is None:
+            unresolved_by_day[reading.local_date] += 1
+        else:
+            actual_by_day[reading.local_date][
+                reading.timestamp.astimezone(UTC)
+            ] += 1
+
+    daily: dict[date, dict[str, int]] = {}
+    for day, expected in expected_by_day.items():
+        actual = actual_by_day[day]
+        unique_actual = set(actual)
+        daily[day] = {
+            "expected": len(expected),
+            "present": len(expected & unique_actual),
+            "missing": len(expected - unique_actual),
+            "duplicates": sum(count - 1 for count in actual.values()),
+            "unexpected": len(unique_actual - expected),
+            "unresolved": unresolved_by_day[day],
+        }
+
+    totals = {
+        key: sum(values[key] for values in daily.values())
+        for key in (
+            "expected",
+            "present",
+            "missing",
+            "duplicates",
+            "unexpected",
+            "unresolved",
+        )
+    }
+    quality = Counter(reading.quality for reading in readings)
+    non_measured = sum(
+        reading.measurement_quality != "measured" for reading in readings
+    )
+    nonzero_occurrences = sum(reading.local_occurrence != 0 for reading in readings)
+    source_labels = sum(
+        reading.source_date is not None and reading.source_time is not None
+        for reading in readings
+    )
+    coverage_complete = (
+        totals["missing"] == 0
+        and totals["duplicates"] == 0
+        and totals["unexpected"] == 0
+        and totals["unresolved"] == 0
+    )
+    cnmc_ready = (
+        bool(readings)
+        and coverage_complete
+        and non_measured == 0
+        and nonzero_occurrences == 0
+    )
+
+    print("Offline sanitized export inspection; no network requests were made.")
+    print("Schema: 3 (interval_start; source labels are interval_end)")
+    print(
+        f"Period: {start_date.isoformat()} through {end_date.isoformat()}"
+    )
+    print(f"Readings: {len(readings)}; quality: {dict(quality)}")
+    print(f"Source end labels present: {source_labels}/{len(readings)}")
+    print(
+        "Hourly coverage: "
+        f"{totals['present']}/{totals['expected']} expected starts present; "
+        f"missing={totals['missing']}; duplicates={totals['duplicates']}; "
+        f"unexpected={totals['unexpected']}; unresolved={totals['unresolved']}"
+    )
+
+    if end_date - start_date <= timedelta(days=31):
+        print("Daily coverage:")
+        for day, result in daily.items():
+            print(
+                f"  {day.isoformat()}: {result['present']}/{result['expected']} "
+                f"expected; missing={result['missing']}; "
+                f"duplicates={result['duplicates']}; "
+                f"unresolved={result['unresolved']}; "
+                f"quality={dict(quality_by_day[day])}"
+            )
+    else:
+        print("Monthly coverage:")
+        month = start_date.replace(day=1)
+        while month <= end_date:
+            days = [
+                day
+                for day in daily
+                if (day.year, day.month) == (month.year, month.month)
+            ]
+            monthly = {
+                key: sum(daily[day][key] for day in days)
+                for key in (
+                    "expected",
+                    "present",
+                    "missing",
+                    "duplicates",
+                    "unresolved",
+                )
+            }
+            print(
+                f"  {month:%Y-%m}: {monthly['present']}/{monthly['expected']} "
+                f"expected; missing={monthly['missing']}; "
+                f"duplicates={monthly['duplicates']}; "
+                f"unresolved={monthly['unresolved']}"
+            )
+            month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+    if cnmc_ready:
+        print("CNMC readiness: ready (data are measured and coverage is complete).")
+    else:
+        reasons = []
+        if not readings:
+            reasons.append("no readings")
+        if not coverage_complete:
+            reasons.append(
+                "coverage has gaps, duplicates, unexpected, or unresolved intervals"
+            )
+        if non_measured:
+            reasons.append(f"{non_measured} reading(s) are not measured")
+        if nonzero_occurrences:
+            reasons.append(f"{nonzero_occurrences} nonzero local occurrence(s)")
+        print(f"CNMC readiness: not ready ({'; '.join(reasons)}).")
 
 
 def _prompt_cnmc_power_periods() -> tuple[Decimal, Decimal]:
@@ -372,9 +639,10 @@ def _write_sanitized_readings(
 ) -> int:
     selected = _readings_in_period(readings, start_date, end_date)
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "timezone": "Europe/Madrid",
         "timestamp_role": "interval_start",
+        "source_time_role": "interval_end",
         "period": {
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
@@ -388,6 +656,12 @@ def _write_sanitized_readings(
                 ),
                 "local_date": reading.local_date.isoformat(),
                 "local_time": reading.local_time,
+                "source_date": (
+                    reading.source_date.isoformat()
+                    if reading.source_date is not None
+                    else None
+                ),
+                "source_time": reading.source_time,
                 "local_occurrence": reading.local_occurrence,
                 "consumption_kwh": str(reading.consumption_kwh),
                 "quality": reading.quality,
@@ -558,7 +832,9 @@ def main() -> None:
     """Run the local validation and report only sanitized errors."""
     args = _arguments()
     try:
-        if args.sanitized_input is not None:
+        if args.inspect_sanitized is not None:
+            _inspect_sanitized_export(args.inspect_sanitized)
+        elif args.sanitized_input is not None:
             asyncio.run(_async_run_sanitized_cnmc(args.sanitized_input))
         else:
             asyncio.run(
@@ -571,7 +847,10 @@ def main() -> None:
                 )
             )
     except (DatadisError, CNMCError, ValueError) as err:
-        print(f"Live validation failed: {err}")
+        if args.inspect_sanitized is not None:
+            print(f"Offline export inspection failed: {err}")
+        else:
+            print(f"Live validation failed: {err}")
         raise SystemExit(1) from None
 
 

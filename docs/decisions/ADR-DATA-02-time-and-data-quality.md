@@ -1,29 +1,33 @@
 # ADR-DATA-02: Semántica temporal y calidad de datos
 
-- **Estado:** aceptada como hipótesis de trabajo; pendiente de confirmar para
-  el endpoint privado de Datadis
-- **Registrado:** 2026-12-06
+- **Estado:** aceptada; semántica observada en una muestra, contrato privado
+  aún no confirmado para todas las distribuidoras
+- **Registrado:** 2026-12-07
 - **Tipo:** datos
 
 ## Contexto
 
 Las lecturas de consumo pueden ser medidas, estimadas o de calidad no conocida.
-La fecha y hora del endpoint privado no declaran de forma inequívoca en la
-documentación disponible si marcan el inicio o el fin del intervalo. Una
-descarga de la documentación pública describe consumo horario agregado
-(`mi1`–`mi25`), pero no resuelve la semántica de `timeCurve`.
+La documentación pública describe consumo horario agregado (`mi1`–`mi25`),
+pero no documenta la semántica de `timeCurve` en la API privada. Una
+comparación autorizada de una descarga web con la exportación normalizada de
+la API confirmó que las etiquetas de la muestra identifican el fin del
+intervalo.
 
 ## Decisión
 
-- Tratar `date` y `time` de cada lectura como el inicio del intervalo horario,
-  hasta obtener evidencia directa que contradiga esta hipótesis.
-- `timestamp` es el instante de inicio con zona horaria; `local_date` y
-  `local_time` representan el mismo inicio en hora local. Para una hora válida,
-  ambos formatos deben coincidir exactamente al convertir la zona.
-- Interpretar `00:00` como el inicio del día indicado; la última lectura del
-  día empieza a las `23:00` y termina a las `24:00` del calendario local.
-- Mantener `timestamp=None` para inicios locales ambiguos o inexistentes por
-  DST; no asignar pliegues repetidos por orden de respuesta.
+- Tratar `timeCurve.date/time` como etiqueta del fin del intervalo, según la
+  muestra observada. En ella, `01:00` representa el intervalo que empieza a
+  `00:00`; Datadis representa el cierre `24:00` como `00:00` en la misma fecha.
+- Mantener el modelo interno normalizado al inicio del intervalo: `timestamp`,
+  `local_date` y `local_time` identifican ese inicio. El adaptador conserva por
+  separado `source_date` y `source_time` para no perder la etiqueta original.
+- Convertir el fin a inicio restando una hora real en UTC, no una hora de reloj
+  local; así el intervalo que termina a las `03:00` tras el salto de primavera
+  comienza a la `01:00` local anterior al cambio.
+- Mantener `timestamp=None` y `local_time=None` cuando el fin ambiguo o
+  inexistente no permite determinar un inicio inequívoco. No asignar pliegues
+  repetidos por orden de respuesta.
 - Importar a estadísticas de consumo medido solo lecturas que el proveedor
   etiqueta como reales y que tengan timestamp inequívoco.
 - No reemplazar lecturas estimadas, faltantes, inválidas o no disponibles por
@@ -36,9 +40,10 @@ descarga de la documentación pública describe consumo horario agregado
 
 ## Alternativas consideradas
 
-- Interpretar la hora recibida como fin del intervalo: no se adopta porque la
-  documentación disponible no lo confirma y hacía que `timestamp` y la hora
-  local describieran momentos distintos.
+- Usar el fin del intervalo como timestamp interno: no se adopta porque los
+  cálculos tarifarios y las estadísticas internas consumen el timestamp de
+  inicio; CNMC ya convierte ese inicio a su etiqueta de fin. La etiqueta de
+  origen se conserva aparte para facilitar la comparación con Datadis.
 - Asignar una zona horaria/offset a una hora repetida según orden de respuesta:
   descartado porque la respuesta no aporta evidencia suficiente.
 - Tratar campos opcionales ausentes como cero: descartado porque cambia la
@@ -46,14 +51,17 @@ descarga de la documentación pública describe consumo horario agregado
 
 ## Consecuencias y límites
 
-- La convención de inicio es una hipótesis de implementación, no una garantía
-  contractual de la API privada. Se debe revisar ante documentación específica
-  del endpoint o una fixture saneada que indique explícitamente el extremo del
-  intervalo.
-- Las marcas de tiempo de lecturas ya guardadas se vuelven a derivar de
-  `local_date`/`local_time` al cargarlas. Las estadísticas de Recorder creadas
-  con la interpretación experimental anterior no se eliminan automáticamente
-  y requieren una estrategia de migración antes de reutilizar esa historia.
+- La semántica de fin está confirmada por comparación para una muestra y
+  suministro, no es una garantía contractual de la API privada ni de todas las
+  distribuidoras.
+- Las lecturas antiguas del Store que preceden a `consumption_time_role` y las
+  exportaciones saneadas schema v2 se migran reinterpretando sus campos locales
+  como etiquetas Datadis de fin. El Store nuevo persiste el inicio normalizado,
+  la marca temporal con offset y las etiquetas fuente.
+- Las estadísticas de Recorder que ya se hubieran importado con la hipótesis
+  anterior no se corrigen por cambiar el Store; deben reprocesarse desde las
+  lecturas normalizadas si existen. En la prueba local comunicada anteriormente
+  no se habían importado esas estadísticas.
 - La cobertura y el resultado CNMC pueden ser parciales o no estar disponibles
   aunque se conserve una lectura local.
 - Las tarifas diarias se distribuyen según las horas reales del día local; el
@@ -64,10 +72,11 @@ descarga de la documentación pública describe consumo horario agregado
 
 - `models.py` conserva `timestamp=None` y estados de calidad explícitos.
 - `coordinator.py` filtra estadísticas a datos medidos con timestamp válido.
-- En las muestras comunicadas por el usuario, las lecturas son horarias y
-  `00:00` aparece entre las etiquetas de cada fecha. La continuidad de la serie
-  no demuestra por sí sola si la API etiqueta el inicio o el fin.
+- En la comparación del 2026-12-07, 13 etiquetas web `01:00`–`23:00`
+  coincidieron en valor con la misma fecha/hora de la exportación de API; la
+  fila web `24:00` coincidió con la fila API `00:00` de esa fecha. Los valores
+  no se conservaron. Esto respalda el significado de fin para esa muestra.
 - La descarga consultada documenta la API pública agregada y `mi1`–`mi25`;
   no especifica `timeCurve.date/time` de la API privada.
-- Pruebas sintéticas cubren el límite `00:00`, el salto de primavera y el
-  pliegue repetido de otoño.
+- Pruebas sintéticas cubren las etiquetas de fin `00:00`/`24:00`, el salto de
+  primavera y el pliegue repetido de otoño.

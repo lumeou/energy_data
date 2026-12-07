@@ -22,6 +22,7 @@ from custom_components.energy_data.api.cnmc.exceptions import (
     CNMCInvalidResponse,
     CNMCRateLimitError,
 )
+from custom_components.energy_data.api.datadis.client import parse_consumption
 from custom_components.energy_data.models import ConsumptionReading
 
 
@@ -138,6 +139,37 @@ def test_curve_csv_requires_complete_measured_hours_and_contains_no_metadata() -
     assert lines[0] == "CUPS;Fecha;Hora;Consumo;Metodo_obtencion"
     assert len(lines) == 49
     assert lines[1].startswith("ES0000000000000000AA;01/12/2026;1;0,125;R")
+
+
+def test_datadis_end_labels_export_as_correct_cnmc_hour_ends() -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    start = date(2026, 1, 1)
+    labels = [f"{hour:02d}:00" for hour in range(1, 24)] + ["00:00"]
+    raw_rows = [
+        {
+            "date": day.strftime("%Y/%m/%d"),
+            "time": label,
+            "consumptionKWh": "0.5",
+            "obtainMethod": "Real",
+        }
+        for day in (start, start + timedelta(days=1))
+        for label in labels
+    ]
+    readings = parse_consumption({"timeCurve": raw_rows}, timezone)
+
+    curve = build_consumption_csv(
+        "ES0000000000000000AA",
+        readings,
+        start,
+        start + timedelta(days=1),
+        timezone,
+    )
+    lines = curve.splitlines()
+
+    assert len(lines) == 49
+    assert lines[1].split(";")[1:3] == ["01/01/2026", "1"]
+    assert lines[24].split(";")[1:3] == ["01/01/2026", "24"]
+    assert lines[-1].split(";")[1:3] == ["02/01/2026", "24"]
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ from custom_components.energy_data.models import (
 )
 from scripts.validate_live_apis import (
     _arguments,
+    _inspect_sanitized_export,
     _load_sanitized_input,
     _summarize_readings,
     _write_sanitized_readings,
@@ -45,14 +46,17 @@ def _sanitized_export() -> dict[str, object]:
                 "local_date": local_timestamp.date().isoformat(),
                 "local_time": local_timestamp.strftime("%H:%M"),
                 "local_occurrence": 0,
+                "source_date": None,
+                "source_time": None,
                 "consumption_kwh": "0.5",
                 "quality": "measured",
             }
         )
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "timezone": "Europe/Madrid",
         "timestamp_role": "interval_start",
+        "source_time_role": "interval_end",
         "period": {"start_date": "2026-01-01", "end_date": "2026-01-02"},
         "readings": readings,
     }
@@ -116,11 +120,41 @@ def test_sanitized_input_loads_only_resolved_measured_interval_starts(
     assert readings[0].timestamp.isoformat() == "2026-01-01T00:00:00+01:00"
 
 
+def test_sanitized_export_preserves_datadis_end_label_separately(
+    tmp_path: Path,
+) -> None:
+    reading = ConsumptionReading(
+        timestamp=datetime(2025, 8, 1, 23, tzinfo=ZoneInfo("Europe/Madrid")),
+        local_date=date(2025, 8, 1),
+        local_time="23:00",
+        consumption_kwh=Decimal("0.5"),
+        measurement_quality="measured",
+        source_date=date(2025, 8, 1),
+        source_time="00:00",
+    )
+    export_path = tmp_path / "readings.json"
+
+    written = _write_sanitized_readings(
+        export_path, [reading], date(2025, 8, 1), date(2025, 8, 1)
+    )
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    restored, _, _ = _load_sanitized_input(export_path)
+
+    assert written == 1
+    assert payload["readings"][0]["local_time"] == "23:00"
+    assert payload["readings"][0]["source_time"] == "00:00"
+    assert restored[0].timestamp == reading.timestamp
+    assert restored[0].source_date == reading.source_date
+    assert restored[0].source_time == reading.source_time
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
+        ("schema_version", 2),
         ("timestamp_role", "interval_end"),
         ("timezone", "UTC"),
+        ("source_time_role", "interval_start"),
     ],
 )
 def test_sanitized_input_rejects_unsupported_metadata(
@@ -149,6 +183,121 @@ def test_sanitized_input_rejects_timestamp_not_matching_local_start(
 
     with pytest.raises(ValueError, match="must match its local date and time"):
         _load_sanitized_input(input_path)
+
+
+def test_offline_inspection_reports_quality_without_network_requests(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    payload = _sanitized_export()
+    rows = payload["readings"]
+    assert isinstance(rows, list)
+    first_row = rows[0]
+    assert isinstance(first_row, dict)
+    first_row["quality"] = "unknown"
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["validate_live_apis", "--inspect-sanitized", str(input_path)],
+    )
+
+    def reject_network(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Offline inspection must not create a network client.")
+
+    monkeypatch.setattr(live_validation, "ClientSession", reject_network)
+    monkeypatch.setattr(live_validation, "DatadisClient", reject_network)
+    monkeypatch.setattr(live_validation, "CNMCClient", reject_network)
+
+    live_validation.main()
+
+    output = capsys.readouterr().out
+    assert "no network requests were made" in output
+    assert "'unknown': 1" in output
+    assert "48/48 expected starts present" in output
+    assert "CNMC readiness: not ready (1 reading(s) are not measured)." in output
+
+
+def test_offline_inspection_reports_missing_and_duplicate_intervals(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    payload = _sanitized_export()
+    rows = payload["readings"]
+    assert isinstance(rows, list)
+    rows.pop(5)
+    first_row = rows[0]
+    assert isinstance(first_row, dict)
+    rows.append(first_row.copy())
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    _inspect_sanitized_export(input_path)
+
+    output = capsys.readouterr().out
+    assert "47/48 expected starts present" in output
+    assert "missing=1; duplicates=1" in output
+    assert "CNMC readiness: not ready" in output
+
+
+def test_offline_inspection_uses_23_hour_local_day_coverage(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    first_utc_start = datetime(2025, 3, 29, 23, tzinfo=ZoneInfo("UTC"))
+    readings = []
+    for hour in range(23):
+        local_timestamp = (
+            first_utc_start + timedelta(hours=hour)
+        ).astimezone(timezone)
+        readings.append(
+            {
+                "timestamp": local_timestamp.isoformat(),
+                "local_date": local_timestamp.date().isoformat(),
+                "local_time": local_timestamp.strftime("%H:%M"),
+                "local_occurrence": 0,
+                "source_date": None,
+                "source_time": None,
+                "consumption_kwh": "0.5",
+                "quality": "measured",
+            }
+        )
+    payload = {
+        "schema_version": 3,
+        "timezone": "Europe/Madrid",
+        "timestamp_role": "interval_start",
+        "source_time_role": "interval_end",
+        "period": {"start_date": "2025-03-30", "end_date": "2025-03-30"},
+        "readings": readings,
+    }
+    input_path = tmp_path / "dst-readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    _inspect_sanitized_export(input_path)
+
+    output = capsys.readouterr().out
+    assert "2025-03-30: 23/23 expected" in output
+    assert "CNMC readiness: ready" in output
+
+
+def test_offline_inspection_rejects_inconsistent_source_end_label(
+    tmp_path: Path,
+) -> None:
+    payload = _sanitized_export()
+    rows = payload["readings"]
+    assert isinstance(rows, list)
+    first_row = rows[0]
+    assert isinstance(first_row, dict)
+    first_row["source_date"] = "2026-01-01"
+    first_row["source_time"] = "02:00"
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="source end label"):
+        _inspect_sanitized_export(input_path)
 
 
 def test_sanitized_input_rejects_estimated_readings(tmp_path: Path) -> None:
@@ -398,8 +547,9 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
     assert sleep_calls == []
     serialized = output_path.read_text(encoding="utf-8")
     payload = json.loads(serialized)
-    assert payload["schema_version"] == 2
+    assert payload["schema_version"] == 3
     assert payload["timestamp_role"] == "interval_start"
+    assert payload["source_time_role"] == "interval_end"
     assert payload["readings"][0]["consumption_kwh"] == "1.2"
     assert payload["readings"][0]["quality"] == "unresolved_time"
     for private_value in (
