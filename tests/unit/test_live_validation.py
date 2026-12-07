@@ -6,7 +6,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import scripts.validate_live_apis as live_validation
+from custom_components.energy_data.api.cnmc.models import CNMCBillEstimate
 from custom_components.energy_data.models import (
     ConsumptionReading,
     Contract,
@@ -22,6 +23,7 @@ from custom_components.energy_data.models import (
 )
 from scripts.validate_live_apis import (
     _arguments,
+    _load_sanitized_input,
     _remaining_datadis_delay,
     _summarize_readings,
     _write_sanitized_readings,
@@ -30,6 +32,31 @@ from scripts.validate_live_apis import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
+
+
+def _sanitized_export() -> dict[str, object]:
+    start = datetime(2026, 1, 1, tzinfo=ZoneInfo("Europe/Madrid"))
+    readings = []
+    for hour in range(48):
+        timestamp = start + timedelta(hours=hour)
+        local_timestamp = timestamp.astimezone(ZoneInfo("Europe/Madrid"))
+        readings.append(
+            {
+                "timestamp": local_timestamp.isoformat(),
+                "local_date": local_timestamp.date().isoformat(),
+                "local_time": local_timestamp.strftime("%H:%M"),
+                "local_occurrence": 0,
+                "consumption_kwh": "0.5",
+                "quality": "measured",
+            }
+        )
+    return {
+        "schema_version": 2,
+        "timezone": "Europe/Madrid",
+        "timestamp_role": "interval_start",
+        "period": {"start_date": "2026-01-01", "end_date": "2026-01-02"},
+        "readings": readings,
+    }
 
 
 def test_summary_does_not_print_unrecognized_provider_quality_label(
@@ -73,6 +100,182 @@ def test_summary_uses_monthly_groups_for_wide_ranges(
     assert "2026-02: 0 interval(s); quality={}" in output
     assert "2026-03: 0 interval(s); quality={}" in output
     assert "Daily coverage:" not in output
+
+
+def test_sanitized_input_loads_only_resolved_measured_interval_starts(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(_sanitized_export()), encoding="utf-8")
+
+    readings, start_date, end_date = _load_sanitized_input(input_path)
+
+    assert len(readings) == 48
+    assert start_date == date(2026, 1, 1)
+    assert end_date == date(2026, 1, 2)
+    assert readings[0].timestamp is not None
+    assert readings[0].timestamp.isoformat() == "2026-01-01T00:00:00+01:00"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("timestamp_role", "interval_end"),
+        ("timezone", "UTC"),
+    ],
+)
+def test_sanitized_input_rejects_unsupported_metadata(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    payload = _sanitized_export()
+    payload[field] = value
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="supported interval-start"):
+        _load_sanitized_input(input_path)
+
+
+def test_sanitized_input_rejects_timestamp_not_matching_local_start(
+    tmp_path: Path,
+) -> None:
+    payload = _sanitized_export()
+    rows = payload["readings"]
+    assert isinstance(rows, list)
+    first_row = rows[0]
+    assert isinstance(first_row, dict)
+    first_row["timestamp"] = "2026-01-01T01:00:00+01:00"
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must match its local date and time"):
+        _load_sanitized_input(input_path)
+
+
+def test_sanitized_input_rejects_estimated_readings(tmp_path: Path) -> None:
+    payload = _sanitized_export()
+    rows = payload["readings"]
+    assert isinstance(rows, list)
+    first_row = rows[0]
+    assert isinstance(first_row, dict)
+    first_row["quality"] = "estimated"
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="only measured, resolved"):
+        _load_sanitized_input(input_path)
+
+
+def test_sanitized_input_requires_explicit_cnmc_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate_live_apis",
+            "--sanitized-input",
+            "readings.json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as error:
+        _arguments()
+
+    assert error.value.code == 2
+
+
+def test_sanitized_input_accepts_multiweek_period_without_datadis_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate_live_apis",
+            "--sanitized-input",
+            "readings.json",
+            "--send-cnmc",
+        ],
+    )
+
+    args = _arguments()
+
+    assert args.sanitized_input.name == "readings.json"
+    assert args.send_cnmc is True
+    assert args.start_date is None
+
+
+def test_sanitized_cnmc_path_never_constructs_datadis_client(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "readings.json"
+    input_path.write_text(json.dumps(_sanitized_export()), encoding="utf-8")
+    session = object()
+    submitted: list[tuple[object, ...]] = []
+    credentials = iter(
+        ("private-cups", "12345", "4.6", "4.6", "SUBMIT-CNMC")
+    )
+
+    @asynccontextmanager
+    async def fake_session() -> AsyncIterator[object]:
+        yield session
+
+    class UnexpectedDatadisClient:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError("Sanitized input mode must not contact Datadis.")
+
+    class FakeCNMCClient:
+        def __init__(self, client_session: object, _timezone: object) -> None:
+            assert client_session is session
+
+        async def async_calculate_bill(
+            self,
+            cups: str,
+            postal_code: str,
+            readings: list[ConsumptionReading],
+            start_date: date,
+            end_date: date,
+            power_periods_kw: tuple[Decimal, Decimal],
+        ) -> CNMCBillEstimate:
+            submitted.append(
+                (
+                    cups,
+                    postal_code,
+                    len(readings),
+                    start_date,
+                    end_date,
+                    power_periods_kw,
+                )
+            )
+            return CNMCBillEstimate(
+                start_date=start_date,
+                end_date=end_date,
+                total_eur=Decimal("10"),
+                energy_eur=Decimal("6"),
+                power_eur=Decimal("4"),
+                rent_eur=None,
+                tax_eur=None,
+            )
+
+    monkeypatch.setattr(live_validation, "ClientSession", fake_session)
+    monkeypatch.setattr(live_validation, "DatadisClient", UnexpectedDatadisClient)
+    monkeypatch.setattr(live_validation, "CNMCClient", FakeCNMCClient)
+    monkeypatch.setattr(live_validation, "getpass", lambda _prompt: next(credentials))
+
+    asyncio.run(live_validation._async_run_sanitized_cnmc(input_path))
+
+    assert submitted == [
+        (
+            "private-cups",
+            "12345",
+            48,
+            date(2026, 1, 1),
+            date(2026, 1, 2),
+            (Decimal("4.6"), Decimal("4.6")),
+        )
+    ]
 
 
 def test_datadis_request_pacing_maintains_thirty_second_minimum() -> None:
@@ -196,6 +399,8 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
     assert requests == ["authenticate", "supplies", "consumption"]
     serialized = output_path.read_text(encoding="utf-8")
     payload = json.loads(serialized)
+    assert payload["schema_version"] == 2
+    assert payload["timestamp_role"] == "interval_start"
     assert payload["readings"][0]["consumption_kwh"] == "1.2"
     assert payload["readings"][0]["quality"] == "unresolved_time"
     for private_value in (

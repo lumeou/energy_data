@@ -1,6 +1,6 @@
 """Offline tests for the observed Datadis response shapes."""
 
-from datetime import UTC, date
+from datetime import date
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -86,7 +86,7 @@ def test_missing_optional_consumption_fields_stay_missing() -> None:
 
     assert readings[0].consumption_kwh == Decimal("0.24")
     assert readings[0].timestamp is not None
-    assert readings[0].timestamp.astimezone(UTC).hour == 23
+    assert readings[0].timestamp.isoformat() == "2026-12-01T01:00:00+01:00"
     assert readings[0].surplus_kwh is None
     assert readings[0].generation_kwh is None
     assert readings[0].is_real
@@ -108,7 +108,7 @@ def test_provider_quality_labels_are_normalized(
     assert reading.measurement_quality == expected_quality
 
 
-def test_midnight_interval_is_preserved_without_guessing_its_instant() -> None:
+def test_midnight_label_is_the_interval_start() -> None:
     reading = parse_consumption(
         {
             "timeCurve": [
@@ -125,10 +125,57 @@ def test_midnight_interval_is_preserved_without_guessing_its_instant() -> None:
 
     assert reading.local_date == date(2026, 12, 3)
     assert reading.local_time == "00:00"
-    assert reading.timestamp is None
+    assert reading.timestamp is not None
+    assert reading.timestamp.isoformat() == "2026-12-03T00:00:00+01:00"
+    local_timestamp = reading.timestamp.astimezone(ZoneInfo("Europe/Madrid"))
+    assert local_timestamp.date() == reading.local_date
+    assert local_timestamp.strftime("%H:%M") == reading.local_time
+    assert reading.measurement_quality == "measured"
 
 
-def test_duplicate_unresolved_midnight_intervals_are_rejected() -> None:
+def test_local_start_labels_form_a_sequence_across_dates() -> None:
+    readings = parse_consumption(
+        {
+            "timeCurve": [
+                _consumption_row(date="2025/01/01", time="23:00"),
+                _consumption_row(date="2025/01/02", time="00:00"),
+                _consumption_row(date="2025/01/02", time="01:00"),
+            ]
+        },
+        ZoneInfo("Europe/Madrid"),
+    )
+
+    assert [
+        reading.timestamp.isoformat()
+        for reading in readings
+        if reading.timestamp is not None
+    ] == [
+        "2025-01-01T23:00:00+01:00",
+        "2025-01-02T00:00:00+01:00",
+        "2025-01-02T01:00:00+01:00",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("record_date", "expected_timestamp"),
+    [
+        ("2026/03/29", "2026-03-29T00:00:00+01:00"),
+        ("2026/10/25", "2026-10-25T00:00:00+02:00"),
+    ],
+)
+def test_midnight_start_uses_local_timezone_across_dst(
+    record_date: str, expected_timestamp: str
+) -> None:
+    reading = parse_consumption(
+        {"timeCurve": [_consumption_row(date=record_date, time="00:00")]},
+        ZoneInfo("Europe/Madrid"),
+    )[0]
+
+    assert reading.timestamp is not None
+    assert reading.timestamp.isoformat() == expected_timestamp
+
+
+def test_duplicate_midnight_boundaries_are_rejected_as_duplicate_intervals() -> None:
     midnight_reading = {
         "date": "2026/12/03",
         "time": "00:00",
@@ -137,7 +184,7 @@ def test_duplicate_unresolved_midnight_intervals_are_rejected() -> None:
     }
 
     with pytest.raises(
-        DatadisInvalidResponse, match="Duplicate unresolved Datadis consumption"
+        DatadisInvalidResponse, match="Duplicate Datadis consumption interval"
     ):
         parse_consumption(
             {"timeCurve": [midnight_reading, midnight_reading]},
@@ -145,13 +192,13 @@ def test_duplicate_unresolved_midnight_intervals_are_rejected() -> None:
         )
 
 
-def test_ambiguous_single_fall_back_hour_has_no_guessed_timestamp() -> None:
+def test_ambiguous_single_fall_back_start_has_no_guessed_timestamp() -> None:
     reading = parse_consumption(
         {
             "timeCurve": [
                 {
                     "date": "2026/10/25",
-                    "time": "03:00",
+                    "time": "02:00",
                     "consumptionKWh": 0.5,
                     "obtainMethod": "Real",
                 }
@@ -163,17 +210,27 @@ def test_ambiguous_single_fall_back_hour_has_no_guessed_timestamp() -> None:
     assert reading.timestamp is None
 
 
-def test_nonexistent_spring_forward_hour_has_no_guessed_timestamp() -> None:
+def test_valid_spring_forward_start_resolves_at_the_reported_time() -> None:
     reading = parse_consumption(
-        {"timeCurve": [_consumption_row(date="2026/03/29", time="03:00")]},
+        {"timeCurve": [_consumption_row(date="2025/03/30", time="03:00")]},
+        ZoneInfo("Europe/Madrid"),
+    )[0]
+
+    assert reading.timestamp is not None
+    assert reading.timestamp.isoformat() == "2025-03-30T03:00:00+02:00"
+
+
+def test_nonexistent_spring_forward_start_has_no_guessed_timestamp() -> None:
+    reading = parse_consumption(
+        {"timeCurve": [_consumption_row(date="2025/03/30", time="02:00")]},
         ZoneInfo("Europe/Madrid"),
     )[0]
 
     assert reading.timestamp is None
 
 
-def test_duplicate_nonexistent_spring_forward_rows_are_rejected() -> None:
-    row = _consumption_row(date="2026/03/29", time="03:00")
+def test_duplicate_nonexistent_spring_forward_starts_are_rejected() -> None:
+    row = _consumption_row(date="2026/03/29", time="02:00")
 
     with pytest.raises(
         DatadisInvalidResponse, match="Duplicate Datadis daylight-saving interval"
@@ -189,13 +246,13 @@ def test_two_fall_back_rows_keep_distinct_occurrences_without_guessed_instants()
             "timeCurve": [
                 {
                     "date": "2026/10/25",
-                    "time": "03:00",
+                    "time": "02:00",
                     "consumptionKWh": 0.5,
                     "obtainMethod": "Real",
                 },
                 {
                     "date": "2026/10/25",
-                    "time": "03:00",
+                    "time": "02:00",
                     "consumptionKWh": 0.7,
                     "obtainMethod": "Real",
                 },
@@ -211,7 +268,7 @@ def test_two_fall_back_rows_keep_distinct_occurrences_without_guessed_instants()
 
 
 def test_more_than_two_fall_back_rows_are_rejected() -> None:
-    row = _consumption_row(date="2026/10/25", time="03:00")
+    row = _consumption_row(date="2026/10/25", time="02:00")
 
     with pytest.raises(
         DatadisInvalidResponse, match="Duplicate Datadis daylight-saving interval"
@@ -220,6 +277,20 @@ def test_more_than_two_fall_back_rows_are_rejected() -> None:
             {"timeCurve": [row, row, row]},
             ZoneInfo("Europe/Madrid"),
         )
+
+
+def test_unambiguous_start_after_fall_back_resolves_late_fold() -> None:
+    reading = parse_consumption(
+        {
+            "timeCurve": [
+                _consumption_row(date="2026/10/25", time="03:00")
+            ]
+        },
+        ZoneInfo("Europe/Madrid"),
+    )[0]
+
+    assert reading.timestamp is not None
+    assert reading.timestamp.isoformat() == "2026-10-25T03:00:00+01:00"
 
 
 def test_invalid_required_field_is_surfaced() -> None:

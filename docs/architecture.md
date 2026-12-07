@@ -157,9 +157,12 @@ propaga el fallo como error de acción; los botones se serializan con
 
 Las lecturas medidas y con timestamp inequívoco se publican como estadísticas
 externas de consumo. Las estimadas no se mezclan en la serie medida. Las horas
-locales ambiguas o no resueltas se conservan en la historia local, pero no se
-fuerza su conversión en un instante. Los costes horarios completos se publican
-como estadísticas acumulativas independientes por perfil tarifario. Al
+de inicio ambiguas o inexistentes se conservan en la historia local sin forzar
+su conversión en un instante. El timestamp, la fecha local y la hora local
+representan el mismo inicio de intervalo; la fecha/hora de Datadis se interpreta
+provisionalmente como inicio porque la documentación disponible no define el
+extremo del endpoint privado. Los costes horarios completos se publican como
+estadísticas acumulativas independientes por perfil tarifario. Al
 recalcular se limpia primero el intervalo correspondiente de Recorder para
 evitar conservar puntos obsoletos cuando cambian precios o configuración.
 
@@ -202,8 +205,10 @@ y las APIs sensibles a versión se mantienen en [VERSIONS.md](../VERSIONS.md).
 - La API privada de Datadis puede cambiar, bloquearse o variar por distribuidora.
 - Ventana histórica, cuotas, MFA, publicación de datos y términos no están
   confirmados oficialmente.
-- El significado de ciertas etiquetas locales de medianoche no está resuelto;
-  puede reducir estadísticas o impedir una curva completa para CNMC.
+- La fecha/hora del endpoint privado de consumo se interpreta provisionalmente
+  como inicio de intervalo; `00:00` inicia el día informado. Las horas de inicio
+  DST ambiguas o inexistentes siguen sin resolverse y pueden reducir
+  estadísticas o impedir una curva completa para CNMC.
 - La lectura horaria de Recorder usa una API interna de Home Assistant y debe
   revalidarse al cambiar la versión mínima.
 - La fórmula y la cobertura no convierten una estimación en una factura.

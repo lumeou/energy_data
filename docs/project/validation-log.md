@@ -8,6 +8,61 @@ privados y no deben versionarse.
 
 ## Entradas
 
+### 2026-12-07 — CNMC, simulación PVPC
+
+- **Tipo:** resultado comunicado por el usuario de una validación live
+  iniciada localmente.
+- **Resultado:** el simulador CNMC aceptó la curva saneada de julio de 2025 y
+  devolvió una estimación con total y componentes de energía y potencia. Se
+  reutilizó el export local; no se hicieron nuevas peticiones a Datadis.
+- **Conclusión:** confirma que la carga y el cálculo de CNMC completaron para
+  esta curva. No demuestra paridad con una factura real ni confirma la
+  semántica de las etiquetas horarias originales de Datadis. Los importes
+  exactos no se conservan.
+- **Privacidad:** no se registraron CUPS, código postal, potencias, lecturas,
+  importes exactos ni respuestas originales.
+
+### 2026-12-07 — Datadis, consumo de julio
+
+- **Tipo:** resultado comunicado por el usuario de una consulta manual local.
+- **Resultado:** la consulta del 1 al 31 de julio de 2025 devolvió 744
+  intervalos; cada día tuvo 24 y todos se clasificaron como medidos. No se
+  consultaron contratos ni demanda máxima.
+- **Conclusión:** la consulta de consumo volvió a responder tras los errores
+  500 observados en la web. El recuento confirma cobertura horaria completa
+  para ese mes y suministro. Al ser una exportación normalizada, no confirma
+  si la etiqueta `date/time` original de Datadis significa inicio o fin del
+  intervalo.
+- **Privacidad:** no se conservaron lecturas, identificadores, credenciales ni
+  respuestas originales.
+
+### 2026-12-06 — Datadis y rango histórico amplio
+
+- **Tipo:** resultados comunicados por el usuario de consultas manuales locales.
+- **Resultado:** la consulta del 1 al 7 de enero de 2025 completó y normalizó
+  168 intervalos; el parser de entonces etiquetó 161 como medidos y 7 como
+  irresolubles. La consulta del 1 de enero de 2025 al 4 de diciembre de 2026
+  recibió HTTP 429 en el endpoint de consumo.
+- **Conclusión:** el cliente envía una sola petición de consumo, con límites
+  mensuales (`2025/01` a `2026/12`), no una petición por mes. El 429 por sí
+  solo no permite distinguir un rate limit aún vigente de un rechazo asociado
+  al rango amplio. En la exportación semanal, cada fecha tiene etiquetas
+  `01:00`–`23:00` seguidas de `00:00`. La interpretación anterior de `00:00`
+  como cierre del día produjo una serie continua, pero el timestamp lo
+  calculaba el propio parser y no demostraba la semántica del campo original.
+  La implementación actual trata las etiquetas como inicio provisionalmente.
+  No repetir la consulta amplia hasta confirmar que se puede reintentar.
+- **Seguimiento DST:** el usuario consultó del 1 de febrero al 30 de abril de
+  2025 y obtuvo 2135 intervalos; el parser anterior dejó sin timestamp la
+  etiqueta del 30 de marzo a las `03:00`. Con la hipótesis actual de hora de
+  inicio, reprocesar localmente las etiquetas del export produce 2135 marcas
+  únicas y consecutivas, y esa fila queda en `03:00+02:00`. La continuidad
+  comprueba el mapeo elegido, pero no demuestra por sí sola la semántica del
+  endpoint. El export no conserva la calidad original de la fila antes
+  irresuelta.
+- **Privacidad:** no se conservaron credenciales, CUPS, respuestas originales
+  ni rutas locales de exportación.
+
 ### 2026-12-05 — Datadis y preparación de CNMC
 
 - **Tipo:** validación manual iniciada localmente.

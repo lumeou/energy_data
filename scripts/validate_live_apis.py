@@ -6,7 +6,8 @@ import argparse
 import asyncio
 import json
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
 from getpass import getpass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,13 +15,17 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import ClientSession
 
-from custom_components.energy_data.api.cnmc.client import CNMCClient
+from custom_components.energy_data.api.cnmc.client import (
+    CNMCClient,
+    build_consumption_csv,
+)
 from custom_components.energy_data.api.cnmc.exceptions import CNMCError
 from custom_components.energy_data.api.datadis.client import DatadisClient
 from custom_components.energy_data.api.datadis.exceptions import DatadisError
+from custom_components.energy_data.models import ConsumptionReading
 
 if TYPE_CHECKING:
-    from custom_components.energy_data.models import ConsumptionReading, Supply
+    from custom_components.energy_data.models import Supply
 
 TIME_ZONE = ZoneInfo("Europe/Madrid")
 DATADIS_REQUEST_INTERVAL_SECONDS = 30
@@ -29,17 +34,17 @@ DATADIS_REQUEST_INTERVAL_SECONDS = 30
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Prompt locally for Datadis credentials and inspect a recent "
-            "period. No account data is written to disk unless "
-            "--save-sanitized is explicitly provided."
+            "Validate Datadis locally or submit an explicitly selected "
+            "sanitized export to CNMC. Datadis data is not saved unless "
+            "--save-sanitized is provided."
         )
     )
     parser.add_argument(
         "--send-cnmc",
         action="store_true",
         help=(
-            "Also send the selected CUPS and two-day measured curve to the "
-            "external CNMC simulator after a local confirmation prompt."
+            "Send measured consumption to the external CNMC simulator after "
+            "a local confirmation prompt; with --sanitized-input, skip Datadis."
         ),
     )
     parser.add_argument(
@@ -75,6 +80,15 @@ def _arguments() -> argparse.Namespace:
             "JSON file; never overwrites an existing file."
         ),
     )
+    parser.add_argument(
+        "--sanitized-input",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Use an existing schema-v2 sanitized export as the CNMC curve "
+            "without making any Datadis requests; requires --send-cnmc."
+        ),
+    )
     args = parser.parse_args()
     if (args.start_date is None) != (args.end_date is None):
         parser.error("--start-date and --end-date must be provided together.")
@@ -85,18 +99,210 @@ def _arguments() -> argparse.Namespace:
             parser.error("--consumption-only requires an explicit date range.")
         if args.send_cnmc:
             parser.error("--consumption-only cannot be combined with --send-cnmc.")
-    elif args.start_date is not None and (
-        (args.start_date.year, args.start_date.month)
-        != (args.end_date.year, args.end_date.month)
+    if args.sanitized_input is not None:
+        if not args.send_cnmc:
+            parser.error("--sanitized-input requires --send-cnmc.")
+        if args.start_date is not None or args.end_date is not None:
+            parser.error("--sanitized-input uses the dates stored in the export.")
+        if args.consumption_only or args.save_sanitized is not None:
+            parser.error(
+                "--sanitized-input cannot be combined with "
+                "--consumption-only or --save-sanitized."
+            )
+    elif (
+        not args.consumption_only
+        and args.start_date is not None
+        and (
+            (args.start_date.year, args.start_date.month)
+            != (args.end_date.year, args.end_date.month)
+        )
     ):
         parser.error("Multi-month date ranges require --consumption-only.")
     if (
         args.send_cnmc
+        and args.sanitized_input is None
         and args.start_date is not None
         and (args.end_date - args.start_date).days != 1
     ):
         parser.error("--send-cnmc requires exactly two consecutive dates.")
     return args
+
+
+def _load_sanitized_input(
+    path: Path,
+) -> tuple[list[ConsumptionReading], date, date]:
+    """Load a schema-v2 local export whose timestamps explicitly mark starts."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Unable to read the sanitized input file.") from None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != 2
+        or payload.get("timezone") != "Europe/Madrid"
+        or payload.get("timestamp_role") != "interval_start"
+    ):
+        raise ValueError("The input is not a supported interval-start export.")
+
+    period = payload.get("period")
+    if not isinstance(period, dict):
+        raise ValueError("The sanitized input period is invalid.")
+    raw_start = period.get("start_date")
+    raw_end = period.get("end_date")
+    if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+        raise ValueError("The sanitized input period is invalid.")
+    try:
+        start_date = date.fromisoformat(raw_start)
+        end_date = date.fromisoformat(raw_end)
+    except ValueError:
+        raise ValueError("The sanitized input period is invalid.") from None
+    if (
+        start_date.isoformat() != raw_start
+        or end_date.isoformat() != raw_end
+        or start_date > end_date
+    ):
+        raise ValueError("The sanitized input period is invalid.")
+
+    raw_readings = payload.get("readings")
+    if not isinstance(raw_readings, list):
+        raise ValueError("The sanitized input readings are invalid.")
+    readings: list[ConsumptionReading] = []
+    for row in raw_readings:
+        if not isinstance(row, dict):
+            raise ValueError("The sanitized input contains an invalid reading.")
+        raw_date = row.get("local_date")
+        raw_time = row.get("local_time")
+        raw_timestamp = row.get("timestamp")
+        raw_consumption = row.get("consumption_kwh")
+        occurrence = row.get("local_occurrence")
+        if (
+            not isinstance(raw_date, str)
+            or not isinstance(raw_time, str)
+            or not isinstance(raw_timestamp, str)
+            or row.get("quality") != "measured"
+            or isinstance(occurrence, bool)
+            or not isinstance(occurrence, int)
+            or occurrence != 0
+            or isinstance(raw_consumption, bool)
+            or raw_consumption is None
+        ):
+            raise ValueError(
+                "CNMC input must contain only measured, resolved hourly readings."
+            )
+        try:
+            local_date = date.fromisoformat(raw_date)
+            parsed_time = time.fromisoformat(raw_time)
+            timestamp = datetime.fromisoformat(raw_timestamp)
+            consumption = Decimal(str(raw_consumption))
+        except (ValueError, InvalidOperation):
+            raise ValueError(
+                "The sanitized input contains an invalid reading."
+            ) from None
+        if (
+            local_date.isoformat() != raw_date
+            or parsed_time.strftime("%H:%M") != raw_time
+            or parsed_time.second != 0
+            or parsed_time.microsecond != 0
+            or parsed_time.tzinfo is not None
+            or timestamp.tzinfo is None
+            or timestamp.utcoffset() is None
+            or not consumption.is_finite()
+            or consumption < 0
+            or not start_date <= local_date <= end_date
+        ):
+            raise ValueError("The sanitized input contains an invalid reading.")
+        local_timestamp = timestamp.astimezone(TIME_ZONE)
+        if (
+            local_timestamp.date() != local_date
+            or local_timestamp.strftime("%H:%M") != raw_time
+        ):
+            raise ValueError(
+                "Each timestamp must match its local date and time in Europe/Madrid."
+            )
+        readings.append(
+            ConsumptionReading(
+                timestamp=local_timestamp,
+                local_date=local_date,
+                local_time=raw_time,
+                consumption_kwh=consumption,
+                measurement_quality="measured",
+            )
+        )
+    return readings, start_date, end_date
+
+
+def _prompt_cnmc_power_periods() -> tuple[Decimal, Decimal]:
+    """Read two contracted power values without echoing them to the terminal."""
+    values: list[Decimal] = []
+    for period in (1, 2):
+        raw_value = getpass(
+            f"Contracted power period {period} in kW (input is hidden): "
+        ).strip()
+        try:
+            value = Decimal(raw_value)
+        except InvalidOperation:
+            raise ValueError(
+                "Contracted powers must be positive finite numbers."
+            ) from None
+        if not value.is_finite() or value <= 0:
+            raise ValueError("Contracted powers must be positive finite numbers.")
+        values.append(value)
+    return values[0], values[1]
+
+
+async def _async_run_sanitized_cnmc(input_path: Path) -> None:
+    """Submit a locally saved curve without making any Datadis requests."""
+    readings, start_date, end_date = _load_sanitized_input(input_path)
+    _summarize_readings(readings, start_date, end_date)
+    cups = getpass("CUPS to send to CNMC (input is hidden): ").strip()
+    postal_code = getpass("Postal code for CNMC (input is hidden): ").strip()
+    if len(postal_code) != 5 or not postal_code.isdigit():
+        raise ValueError("A five-digit postal code is required for CNMC.")
+    power_periods = _prompt_cnmc_power_periods()
+    async with ClientSession() as session:
+        await _submit_cnmc(
+            session,
+            cups,
+            postal_code,
+            readings,
+            start_date,
+            end_date,
+            power_periods,
+        )
+
+
+async def _submit_cnmc(
+    session: ClientSession,
+    cups: str,
+    postal_code: str,
+    readings: list[ConsumptionReading],
+    start_date: date,
+    end_date: date,
+    power_periods: tuple[Decimal, Decimal],
+) -> None:
+    """Validate, locally confirm and submit one measured consumption curve."""
+    build_consumption_csv(cups, readings, start_date, end_date, TIME_ZONE)
+    print(
+        "CNMC will receive this supply's CUPS, postal code, contracted "
+        "powers and measured hourly consumption for the dates above."
+    )
+    if getpass("Type SUBMIT-CNMC to transmit the real curve: ") != "SUBMIT-CNMC":
+        print("CNMC request cancelled; no curve was sent.")
+        return
+
+    cnmc = CNMCClient(session, TIME_ZONE)
+    estimate = await cnmc.async_calculate_bill(
+        cups,
+        postal_code,
+        readings,
+        start_date,
+        end_date,
+        power_periods,
+    )
+    print("CNMC simulation succeeded.")
+    print(f"Total estimate (EUR): {estimate.total_eur}")
+    print(f"Energy component (EUR): {estimate.energy_eur}")
+    print(f"Power component (EUR): {estimate.power_eur}")
 
 
 def _select_supply(supplies: list[Supply]) -> Supply:
@@ -167,8 +373,9 @@ def _write_sanitized_readings(
 ) -> int:
     selected = _readings_in_period(readings, start_date, end_date)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "timezone": "Europe/Madrid",
+        "timestamp_role": "interval_start",
         "period": {
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
@@ -362,17 +569,8 @@ async def _async_run(
         postal_code = getpass("Postal code for CNMC (input is hidden): ").strip()
         if len(postal_code) != 5 or not postal_code.isdigit():
             raise ValueError("A five-digit postal code is required for CNMC.")
-
-        print(
-            "CNMC will receive this supply's CUPS, postal code, contracted "
-            "powers and measured hourly consumption for the dates above."
-        )
-        if getpass("Type SUBMIT-CNMC to transmit the real curve: ") != "SUBMIT-CNMC":
-            print("CNMC request cancelled; Datadis validation completed.")
-            return
-
-        cnmc = CNMCClient(session, TIME_ZONE)
-        estimate = await cnmc.async_calculate_bill(
+        await _submit_cnmc(
+            session,
             supply.cups,
             postal_code,
             readings,
@@ -383,25 +581,24 @@ async def _async_run(
                 active_contracts[0].contracted_power_kw[1],
             ),
         )
-        print("CNMC simulation succeeded.")
-        print(f"Total estimate (EUR): {estimate.total_eur}")
-        print(f"Energy component (EUR): {estimate.energy_eur}")
-        print(f"Power component (EUR): {estimate.power_eur}")
 
 
 def main() -> None:
     """Run the local validation and report only sanitized errors."""
     args = _arguments()
     try:
-        asyncio.run(
-            _async_run(
-                args.send_cnmc,
-                args.consumption_only,
-                args.start_date,
-                args.end_date,
-                args.save_sanitized,
+        if args.sanitized_input is not None:
+            asyncio.run(_async_run_sanitized_cnmc(args.sanitized_input))
+        else:
+            asyncio.run(
+                _async_run(
+                    args.send_cnmc,
+                    args.consumption_only,
+                    args.start_date,
+                    args.end_date,
+                    args.save_sanitized,
+                )
             )
-        )
     except (DatadisError, CNMCError, ValueError) as err:
         print(f"Live validation failed: {err}")
         raise SystemExit(1) from None

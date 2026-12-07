@@ -67,6 +67,7 @@ from .costs.tariff_profiles import (
     ConfiguredTariffProfile,
     parse_configured_tariff_profiles,
 )
+from .local_time import resolve_local_datetime
 from .models import (
     ConsumptionReading,
     Contract,
@@ -649,32 +650,47 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         ]
 
     def _load_consumption(self) -> list[ConsumptionReading]:
-        """Restore normalized consumption from native HA storage."""
+        """Restore consumption and derive interval starts from local fields."""
         if not self._stored:
             return []
-        return [
-            ConsumptionReading(
-                timestamp=datetime.fromisoformat(item["timestamp"])
-                if item["timestamp"]
-                else None,
-                local_date=date.fromisoformat(item["local_date"]),
-                local_time=item["local_time"],
-                consumption_kwh=Decimal(item["consumption_kwh"]),
-                measurement_quality=self._stored_measurement_quality(item),
-                local_occurrence=item.get("local_occurrence", 0),
-                surplus_kwh=Decimal(item["surplus_kwh"])
-                if item["surplus_kwh"] is not None
-                else None,
-                generation_kwh=Decimal(item["generation_kwh"])
-                if item["generation_kwh"] is not None
-                else None,
-                self_consumption_kwh=Decimal(item["self_consumption_kwh"])
-                if item["self_consumption_kwh"] is not None
-                else None,
-                tariff_period=item["tariff_period"],
+        readings: list[ConsumptionReading] = []
+        for item in self._stored.get("consumption", []):
+            local_date = date.fromisoformat(item["local_date"])
+            local_time = item["local_time"]
+            if not isinstance(local_time, str):
+                raise ValueError("Stored consumption local_time is invalid")
+            parsed_time = time.fromisoformat(local_time)
+            if (
+                parsed_time.tzinfo is not None
+                or parsed_time.minute != 0
+                or parsed_time.second != 0
+                or parsed_time.microsecond != 0
+            ):
+                raise ValueError("Stored consumption local_time is invalid")
+            timestamp, _ = resolve_local_datetime(
+                datetime.combine(local_date, parsed_time), self.timezone
             )
-            for item in self._stored.get("consumption", [])
-        ]
+            readings.append(
+                ConsumptionReading(
+                    timestamp=timestamp,
+                    local_date=local_date,
+                    local_time=local_time,
+                    consumption_kwh=Decimal(item["consumption_kwh"]),
+                    measurement_quality=self._stored_measurement_quality(item),
+                    local_occurrence=item.get("local_occurrence", 0),
+                    surplus_kwh=Decimal(item["surplus_kwh"])
+                    if item["surplus_kwh"] is not None
+                    else None,
+                    generation_kwh=Decimal(item["generation_kwh"])
+                    if item["generation_kwh"] is not None
+                    else None,
+                    self_consumption_kwh=Decimal(item["self_consumption_kwh"])
+                    if item["self_consumption_kwh"] is not None
+                    else None,
+                    tariff_period=item["tariff_period"],
+                )
+            )
+        return readings
 
     @staticmethod
     def _stored_measurement_quality(item: dict[str, Any]) -> MeasurementQuality:

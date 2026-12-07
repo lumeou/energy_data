@@ -113,8 +113,27 @@ def test_provider_store_round_trips_normalized_history() -> None:
     assert coordinator._load_maximum_demand() == [maximum]
 
 
+def test_provider_store_rederives_timestamp_from_local_start_fields() -> None:
+    reading = ConsumptionReading(
+        timestamp=datetime(
+            2025, 4, 30, 23, tzinfo=ZoneInfo("Europe/Madrid")
+        ),
+        local_date=date(2025, 4, 30),
+        local_time="00:00",
+        consumption_kwh=Decimal("0.5"),
+        measurement_quality="measured",
+    )
+    serialized = EnergyDataCoordinator._serialize_components([], [reading], [])
+    coordinator = _coordinator_with_store(serialized)
+
+    restored = coordinator._load_consumption()[0]
+
+    assert restored.timestamp is not None
+    assert restored.timestamp.isoformat() == "2025-04-30T00:00:00+02:00"
+
+
 def test_provider_store_migrates_legacy_obtain_method_quality() -> None:
-    reading = _reading(datetime(2026, 12, 1, tzinfo=UTC), "01:00")
+    reading = _reading(datetime(2026, 10, 24, 23, tzinfo=UTC), "01:00")
     serialized = EnergyDataCoordinator._serialize_components([], [reading], [])
     stored_reading = serialized["consumption"][0]
     del stored_reading["measurement_quality"]

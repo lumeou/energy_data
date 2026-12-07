@@ -130,9 +130,13 @@ Home Assistant muestra el error en lugar de tratarla como completada.
 
 Solo las lecturas marcadas como reales y con un instante inequívoco se
 importan en las estadísticas de largo plazo de datos medidos. Las lecturas
-estimadas y las horas locales sin resolver no se convierten en medidas. Algunas
-marcas locales de medianoche siguen sin resolverse hasta confirmar su
-significado.
+estimadas y las horas de inicio ambiguas o inexistentes por DST no se
+convierten en medidas. El adaptador interpreta cada lectura horaria como el
+inicio del intervalo: `timestamp` es el instante de inicio y `local_date` más
+`local_time` expresan ese mismo instante en hora local. Por tanto, `00:00`
+inicia el día indicado y la lectura iniciada a las `23:00` termina a las
+`24:00` locales. Esta interpretación es provisional: la documentación pública
+disponible no especifica la semántica de hora del endpoint privado de consumo.
 
 Antes de añadir las estadísticas de Datadis al panel Energy, comprueba que
 otra fuente como Envoy no esté informando ya la misma importación de red; de lo

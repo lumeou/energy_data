@@ -36,7 +36,12 @@ class Contract:
 
 @dataclass(frozen=True, slots=True)
 class ConsumptionReading:
-    """Normalized hourly reading retaining source quality and tariff annotations."""
+    """Hourly reading whose timestamp and local fields all identify its start.
+
+    ``timestamp`` is the timezone-aware instant; ``local_date`` and
+    ``local_time`` are that same start in local wall time. ``timestamp`` is
+    ``None`` when the local start is ambiguous or nonexistent.
+    """
 
     timestamp: datetime | None
     local_date: date

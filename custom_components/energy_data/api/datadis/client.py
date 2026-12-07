@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
+from ...local_time import resolve_local_datetime
 from ...models import (
     ConsumptionReading,
     Contract,
@@ -104,27 +105,29 @@ def _date(value: Any, field: str, *, optional: bool = False) -> date | None:
         raise DatadisInvalidResponse(f"Invalid Datadis {field} value") from None
 
 
-def _local_interval(
-    record_date: date, raw_time: Any
-) -> tuple[datetime | None, str]:
-    """Convert end-of-hour labels, leaving the midnight boundary unresolved."""
+def _local_start(
+    record_date: date, raw_time: Any, timezone: ZoneInfo
+) -> tuple[datetime | None, str, bool]:
+    """Resolve an interval's local start without guessing DST folds."""
     if not isinstance(raw_time, str):
         raise DatadisInvalidResponse("Invalid Datadis consumption time")
     try:
         parsed = time.fromisoformat(raw_time)
     except ValueError:
         raise DatadisInvalidResponse("Invalid Datadis consumption time") from None
-    if parsed.minute != 0 or parsed.second != 0 or parsed.microsecond != 0:
+    if (
+        parsed.tzinfo is not None
+        or parsed.minute != 0
+        or parsed.second != 0
+        or parsed.microsecond != 0
+    ):
         raise DatadisInvalidResponse("Invalid Datadis consumption time")
     local_time = parsed.strftime("%H:%M")
-    if parsed.hour == 0:
-        return None, local_time
     if parsed.hour > 24:
         raise DatadisInvalidResponse("Unsupported Datadis consumption time")
-    return (
-        datetime.combine(record_date, time.min) + timedelta(hours=parsed.hour - 1),
-        local_time,
-    )
+    local_start = datetime.combine(record_date, parsed)
+    timestamp, is_ambiguous = resolve_local_datetime(local_start, timezone)
+    return timestamp, local_time, is_ambiguous
 
 
 def parse_supplies(payload: dict[str, Any]) -> list[Supply]:
@@ -193,67 +196,62 @@ def parse_consumption(
 ) -> list[ConsumptionReading]:
     """Normalize hourly import and optional export readings."""
     rows = _object_list(payload, "timeCurve")
-    parsed_rows: list[tuple[dict[str, Any], date, datetime | None, str]] = []
+    parsed_rows: list[
+        tuple[dict[str, Any], date, datetime | None, str, bool]
+    ] = []
     for row in rows:
         required = ("date", "time", "consumptionKWh", "obtainMethod")
         if any(key not in row for key in required):
             raise DatadisInvalidResponse("Datadis reading is missing required fields")
         local_date = _date(row["date"], "date")
         assert local_date is not None
-        local_hour, local_time = _local_interval(local_date, row["time"])
-        parsed_rows.append((row, local_date, local_hour, local_time))
+        interval_start, local_time, ambiguous_start = _local_start(
+            local_date, row["time"], timezone
+        )
+        parsed_rows.append(
+            (row, local_date, interval_start, local_time, ambiguous_start)
+        )
 
     duplicates: dict[datetime, list[int]] = defaultdict(list)
-    unresolved_labels: set[tuple[date, str]] = set()
+    unresolved: dict[tuple[date, str], list[int]] = defaultdict(list)
+    ambiguous_labels: set[tuple[date, str]] = set()
     timestamps: dict[int, datetime | None] = {}
     occurrences: dict[int, int] = {}
-    for index, (_, local_date, local_hour, local_time) in enumerate(parsed_rows):
-        if local_hour is None:
+    for index, (
+        _,
+        local_date,
+        interval_start,
+        local_time,
+        ambiguous_start,
+    ) in enumerate(parsed_rows):
+        if interval_start is None:
             label = (local_date, local_time)
-            if label in unresolved_labels:
-                raise DatadisInvalidResponse(
-                    "Duplicate unresolved Datadis consumption interval"
-                )
-            unresolved_labels.add(label)
-            timestamps[index] = None
-            occurrences[index] = 0
+            unresolved[label].append(index)
+            if ambiguous_start:
+                ambiguous_labels.add(label)
             continue
-        duplicates[local_hour].append(index)
+        duplicates[interval_start.astimezone(UTC)].append(index)
 
-    for local_hour, indexes in duplicates.items():
-        fold_zero = local_hour.replace(tzinfo=timezone, fold=0)
-        fold_one = local_hour.replace(tzinfo=timezone, fold=1)
-        is_ambiguous = fold_zero.utcoffset() != fold_one.utcoffset()
-        is_nonexistent = (
-            fold_zero.astimezone(UTC).astimezone(timezone).replace(tzinfo=None)
-            != local_hour
-            and fold_one.astimezone(UTC).astimezone(timezone).replace(tzinfo=None)
-            != local_hour
-        )
-        if is_nonexistent:
-            if len(indexes) != 1:
-                raise DatadisInvalidResponse(
-                    "Duplicate Datadis daylight-saving interval"
-                )
-            timestamps[indexes[0]] = None
-            occurrences[indexes[0]] = 0
-            continue
-        if is_ambiguous:
-            if len(indexes) > 2:
-                raise DatadisInvalidResponse(
-                    "Duplicate Datadis daylight-saving interval"
-                )
-            for occurrence, index in enumerate(indexes):
-                timestamps[index] = None
-                occurrences[index] = occurrence
-            continue
+    for label, indexes in unresolved.items():
+        if len(indexes) > 1 and (
+            label not in ambiguous_labels or len(indexes) > 2
+        ):
+            raise DatadisInvalidResponse(
+                "Duplicate Datadis daylight-saving interval"
+            )
+        for occurrence, index in enumerate(indexes):
+            timestamps[index] = None
+            occurrences[index] = occurrence
+
+    for interval_start, indexes in duplicates.items():
         if len(indexes) > 1:
             raise DatadisInvalidResponse("Duplicate Datadis consumption interval")
-        timestamps[indexes[0]] = local_hour.replace(tzinfo=timezone)
-        occurrences[indexes[0]] = 0
+        for index in indexes:
+            timestamps[index] = interval_start.astimezone(timezone)
+            occurrences[index] = 0
 
     readings: list[ConsumptionReading] = []
-    for index, (row, local_date, _, local_time) in enumerate(parsed_rows):
+    for index, (row, local_date, _, local_time, _) in enumerate(parsed_rows):
         obtain_method = row["obtainMethod"]
         if not isinstance(obtain_method, str) or not obtain_method:
             raise DatadisInvalidResponse("Invalid Datadis obtainMethod")

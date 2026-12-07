@@ -40,7 +40,7 @@ reanudar las validaciones live bloqueadas.
 |---:|---|---|---|
 | 1 | HIST-01 | Hecho | Exponer costes y métricas horarios, diarios y mensuales por perfil sobre el histórico local; cobertura explícita, acción con respuesta y estadísticas de Recorder. Depende de TAR-06. |
 | 2 | GATE-DATADIS | Bloqueado externo | Una validación controlada de Datadis solo cuando haya pasado el rate limit y el usuario indique que se puede reintentar. No se conoce un cooldown oficial ni hacer reintentos automáticos. |
-| 3 | GATE-CNMC | Bloqueado externo | Validar CNMC después de una curva Datadis completa, medida y no ambigua, y con autorización explícita vigente. |
+| 3 | GATE-CNMC | Prueba inicial realizada | Una simulación con el export completo de julio devolvió una estimación. Confirma la carga y respuesta, no la paridad con factura ni la semántica horaria de Datadis. Nuevos envíos requieren autorización explícita en el momento de la prueba. |
 
 La cola contiene la ruta local prioritaria y los gates externos, no un
 historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
@@ -217,10 +217,10 @@ acción explícita siguen siendo restricciones del MVP. Véase
 
 | ID | Estado | Trabajo y criterio de salida |
 |---|---|---|
-| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. |
+| EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. Confirmar si `timeCurve.date/time` marca el inicio del intervalo: el adaptador lo asume provisionalmente; la documentación pública consultada solo describe agregados horarios `mi1`–`mi25`. Antes de reutilizar historia importada con la interpretación anterior, definir migración de estadísticas de Recorder. |
 | EXT-02 | En espera | Confirmar ventana histórica y comportamiento de consulta multimensual con una petición permitida; anotar el límite observado, sin repetir llamadas durante un rate limit. |
 | EXT-03 | Pendiente | Confirmar términos de uso, MFA/reauth, cadencia de publicación y límites de consulta directamente con fuentes autorizadas. |
-| EXT-04 | En espera | Tras resolver el bloqueo de Datadis, repetir una validación controlada de CNMC solo si sigue autorizada; comprobar carga, respuesta, semántica, DST, límites y retención. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
+| EXT-04 | En curso | Una simulación controlada de julio con el export local completó carga y cálculo CNMC, sin reconsultar Datadis. Falta validar semántica de la curva frente a la API, DST, límites/retención y, si se busca precisión económica, contrastar con una factura conocida. La ejecución del 2026-12-05 quedó detenida antes de CNMC. |
 | EXT-05 | Pendiente | Reunir fixtures reales saneados de respuestas representativas por distribuidora y completar la matriz de campos/unidades; no incorporar CUPS, credenciales ni datos de cuenta. |
 
 ### 5. Distribución y mantenimiento
@@ -249,9 +249,10 @@ acción explícita siguen siendo restricciones del MVP. Véase
    contratos, pero la petición de consumo recibió HTTP 429. No se llamó a CNMC.
    No se deben repetir llamadas hasta que el usuario decida reintentar una vez
    que haya pasado el cooldown aplicable.
-2. **Datos completos para CNMC:** la prueba externa depende de una curva de
-   consumo medida, completa y temporalmente no ambigua; las horas no resueltas
-   pueden impedirla.
+2. **Datos completos para CNMC:** la muestra de julio cumple el recuento
+   horario y calidad medidos requeridos por el validador, bajo la hipótesis
+   temporal actual. La semántica privada de `date/time` sigue sin confirmación
+   (EXT-01); las horas irresueltas de otras curvas pueden impedir su uso.
 3. **Calidad de factura:** no se puede prometer paridad exacta hasta acordar
    redondeos y comprobar las bases fiscales frente a importes conocidos.
 4. **Distribución:** HACS es el canal inicial decidido, pero no publicar ni

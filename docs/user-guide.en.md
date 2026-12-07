@@ -125,8 +125,13 @@ error instead of treating it as successful.
 
 Only readings labelled as measured and with an unambiguous timestamp are
 imported into the measured long-term statistics. Estimated readings and
-unresolved local times are not converted into measured values. Some local
-midnight labels remain unresolved until their meaning is confirmed.
+ambiguous or nonexistent interval starts during DST are not converted into
+measured values. The adapter treats each hourly reading as an interval start:
+`timestamp` is the start instant, while `local_date` and `local_time` express
+that same instant in local time. Therefore, `00:00` starts the reported day,
+and the reading starting at `23:00` ends at local `24:00`. This interpretation
+is provisional; the available public documentation does not specify the time
+semantics of the private consumption endpoint.
 
 Before adding Datadis statistics to the Home Assistant Energy dashboard, check
 that another source such as Envoy is not already reporting the same grid

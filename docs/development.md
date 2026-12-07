@@ -70,8 +70,8 @@ repositorio y no lo compartas.
 CNMC recibe información del suministro y su curva; una llamada es una
 transferencia externa de datos. El flujo normal de Home Assistant requiere
 opt-in por entrada y pulsar el botón. El validador local es una herramienta
-separada, requiere `--send-cnmc`, fechas de dos días consecutivos y una
-confirmación escrita local antes de enviar.
+separada, requiere `--send-cnmc` y una confirmación escrita local antes de
+enviar. Su ruta que consulta Datadis acepta dos días consecutivos:
 
 ```powershell
 uv run python -m scripts.validate_live_apis --send-cnmc --start-date YYYY-MM-DD --end-date YYYY-MM-DD
@@ -80,7 +80,20 @@ uv run python -m scripts.validate_live_apis --send-cnmc --start-date YYYY-MM-DD 
 El comando también consulta Datadis antes de llegar al paso CNMC y puede
 detenerse por un rate limit; no supongas que CNMC fue llamado si el proceso
 falló antes de la confirmación. No usarlo para reintentos automáticos ni CI.
-El estado actualizado de la última ejecución está en el
+Para reutilizar una exportación saneada `schema_version=2` (inicio de
+intervalo) sin consultar Datadis, ejecuta:
+
+```powershell
+uv run python -m scripts.validate_live_apis --sanitized-input "$env:LOCALAPPDATA\datadis-history-2025-07.json" --send-cnmc
+```
+
+Este modo permite reutilizar períodos mayores de dos días. Comprueba la zona,
+las marcas horarias y la cobertura completa antes de enviar. Pide localmente
+CUPS, código postal y las dos potencias contratadas mediante entrada oculta.
+La exportación sigue conteniendo lecturas privadas: no la compartas ni la
+añadas al repositorio. Revisa el resumen de datos que recibirá CNMC y confirma
+escribiendo `SUBMIT-CNMC`; cancelar no hace ninguna petición al simulador. El
+estado actualizado de la última ejecución está en el
 [registro de validación](project/validation-log.md).
 
 ## Cierre de una iteración
