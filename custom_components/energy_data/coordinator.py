@@ -743,10 +743,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 if raw_timestamp is None:
                     timestamp = None
                 elif isinstance(raw_timestamp, str):
-                    timestamp = datetime.fromisoformat(raw_timestamp)
-                    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                    stored_timestamp = datetime.fromisoformat(raw_timestamp)
+                    if (
+                        stored_timestamp.tzinfo is None
+                        or stored_timestamp.utcoffset() is None
+                    ):
                         raise ValueError("Stored consumption timestamp is invalid")
-                    local_timestamp = timestamp.astimezone(self.timezone)
+                    timestamp = stored_timestamp.astimezone(self.timezone)
+                    local_timestamp = timestamp
                     if (
                         local_time is None
                         or local_timestamp.date() != local_date
@@ -771,7 +775,15 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     expected_start, _ = resolve_interval_start_from_end_label(
                         source_date, source_time, self.timezone
                     )
-                    if expected_start != timestamp:
+                    if expected_start is None:
+                        timestamps_match = timestamp is None
+                    else:
+                        timestamps_match = (
+                            timestamp is not None
+                            and expected_start.astimezone(UTC)
+                            == timestamp.astimezone(UTC)
+                        )
+                    if not timestamps_match:
                         raise ValueError(
                             "Stored source label does not match local start"
                         )

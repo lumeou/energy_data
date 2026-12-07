@@ -130,6 +130,9 @@ política de estabilidad y migración está en
 resultado entre entidades. La integración usa el `Store` nativo de Home
 Assistant para guardar datos normalizados por entrada; no almacena respuestas
 crudas, usuario/contraseña ni tokens en el histórico de proveedor.
+Al restaurar lecturas, los timestamps ISO se convierten a la zona horaria actual
+de Home Assistant y la coherencia con la etiqueta de origen se compara por
+instante UTC, evitando falsos desacuerdos durante la hora repetida de DST.
 
 Contratos, consumo y demanda máxima tienen progreso independiente. Cada
 respuesta exitosa se combina de forma idempotente y se persiste antes de

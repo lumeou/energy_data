@@ -10,6 +10,22 @@ reales se identifican como datos del usuario de pruebas.
 
 ## Entradas
 
+### 2026-12-07 — Datadis, configuración inicial de Home Assistant
+
+- **Tipo:** primera configuración live de la integración con datos del usuario
+  de pruebas.
+- **Resultado:** la entrada no completó la carga y la interfaz informó de un
+  límite de Datadis. Los logs también mostraron un fallo al restaurar la
+  etiqueta temporal de una lectura; el mismo error se reprodujo offline con
+  una lectura válida durante el pliegue DST de Europe/Madrid. La entrada se
+  deshabilitó para detener los reintentos.
+- **Conclusión:** el código local ahora restaura los timestamps ISO en la zona
+  de Home Assistant y compara instantes UTC, con una regresión sintética. Esto
+  no resuelve el límite del proveedor: no se identificaron el endpoint ni el
+  cooldown. No reintentar hasta actualizar el código y dejar pasar el cooldown.
+- **Privacidad:** no se registraron CUPS, credenciales, lecturas ni respuestas
+  originales.
+
 ### 2026-12-07 — CNMC, simulación con export corregido
 
 - **Tipo:** simulación live controlada del proyecto con datos del usuario de
