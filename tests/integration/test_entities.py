@@ -371,6 +371,9 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
     synchronize_button_id = registry.async_get_entity_id(
         "button", DOMAIN, f"{supply_id}_synchronize"
     )
+    force_full_sync_button_id = registry.async_get_entity_id(
+        "button", DOMAIN, f"{supply_id}_force_full_sync"
+    )
     reprocess_button_id = registry.async_get_entity_id(
         "button", DOMAIN, f"{supply_id}_reprocess_statistics"
     )
@@ -378,6 +381,7 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
         "button", DOMAIN, f"{supply_id}_simulate_cnmc"
     )
     assert synchronize_button_id is not None
+    assert force_full_sync_button_id is not None
     assert reprocess_button_id is not None
     assert cnmc_button_id is not None
     cnmc_state = hass.states.get(cnmc_button_id)
@@ -385,15 +389,22 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
     assert cnmc_state.state != "unavailable"
 
     refresh = AsyncMock()
+    force_full_sync = AsyncMock()
     reprocess = AsyncMock()
     simulate_cnmc = AsyncMock()
     with (
-        patch.object(entry.runtime_data, "async_request_refresh", refresh),
+        patch.object(entry.runtime_data, "async_refresh_from_button", refresh),
+        patch.object(
+            entry.runtime_data,
+            "async_force_full_sync_from_button",
+            force_full_sync,
+        ),
         patch.object(entry.runtime_data, "async_reprocess_statistics", reprocess),
         patch.object(entry.runtime_data, "async_simulate_cnmc", simulate_cnmc),
     ):
         for entity_id in (
             synchronize_button_id,
+            force_full_sync_button_id,
             reprocess_button_id,
             cnmc_button_id,
         ):
@@ -405,11 +416,13 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
             )
 
     refresh.assert_awaited_once_with()
+    force_full_sync.assert_awaited_once_with()
     reprocess.assert_awaited_once_with()
     simulate_cnmc.assert_awaited_once_with()
 
     action_methods = (
         (synchronize_button_id, "async_refresh_from_button"),
+        (force_full_sync_button_id, "async_force_full_sync_from_button"),
         (reprocess_button_id, "async_reprocess_statistics"),
         (cnmc_button_id, "async_simulate_cnmc"),
     )
@@ -439,3 +452,10 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
         ),
     ):
         await entry.runtime_data.async_refresh_from_button()
+    with (
+        patch.object(entry.runtime_data, "async_refresh", new=AsyncMock()),
+        pytest.raises(
+            HomeAssistantError, match="Unable to fully synchronize electricity data"
+        ),
+    ):
+        await entry.runtime_data.async_force_full_sync_from_button()

@@ -123,6 +123,13 @@ recalculates statistics from locally stored readings and Recorder prices
 without contacting Datadis. If an action fails, Home Assistant reports the
 error instead of treating it as successful.
 
+The **Force full synchronization** button requests the available history for
+contracts, consumption and maximum demand again. This can generate many
+requests and may receive HTTP 429; do not press it repeatedly after a 429.
+The cache and cursors are replaced only after all requests succeed; if any
+request fails, the complete previous state is kept. The integration does not
+store raw responses.
+
 Only readings labelled as measured and with an unambiguous timestamp are
 imported into the measured long-term statistics. Estimated readings and
 interval starts that cannot be resolved during DST are not converted into

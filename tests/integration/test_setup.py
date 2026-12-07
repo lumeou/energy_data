@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers.storage import Store
 
 from custom_components.energy_data import (
@@ -76,6 +80,10 @@ class _RecordingProvider:
         self.contract_calls = 0
         self.consumption_ranges: list[tuple[date, date]] = []
         self.maximum_demand_ranges: list[tuple[date, date]] = []
+        self.consumption_response: list[ConsumptionReading] | None = None
+        self.maximum_demand_response: list[MaximumDemand] | None = None
+        self.consumption_error: Exception | None = None
+        self.maximum_demand_error: Exception | None = None
 
     def oldest_supported_date(self, today: date) -> date:
         return date(today.year, 1, 1)
@@ -96,6 +104,10 @@ class _RecordingProvider:
         self, _supply: Supply, start_date: date, end_date: date
     ) -> list[ConsumptionReading]:
         self.consumption_ranges.append((start_date, end_date))
+        if self.consumption_error is not None:
+            raise self.consumption_error
+        if self.consumption_response is not None:
+            return self.consumption_response
         timestamp = datetime.combine(
             end_date, time.min, tzinfo=self.timezone
         ).astimezone(UTC)
@@ -113,6 +125,10 @@ class _RecordingProvider:
         self, _supply: Supply, start_date: date, end_date: date
     ) -> list[MaximumDemand]:
         self.maximum_demand_ranges.append((start_date, end_date))
+        if self.maximum_demand_error is not None:
+            raise self.maximum_demand_error
+        if self.maximum_demand_response is not None:
+            return self.maximum_demand_response
         timestamp = datetime.combine(
             end_date, time.min, tzinfo=self.timezone
         ).astimezone(UTC)
@@ -236,6 +252,164 @@ async def test_config_entry_reload_resumes_from_persisted_sync_cursors(
     forward_setups.assert_awaited_with(entry, [Platform.SENSOR, Platform.BUTTON])
     assert len(entry.runtime_data.data.consumption) == 1
     assert len(entry.runtime_data.data.maximum_demand) == 1
+
+
+async def test_force_full_sync_replaces_history_from_provider_limit(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full resync ignores cursors and replaces, rather than merges, provider data."""
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> FrozenDateTime:
+            return cls(2026, 12, 15, 12, tzinfo=tz)
+
+    monkeypatch.setattr(
+        "custom_components.energy_data.coordinator.datetime", FrozenDateTime
+    )
+    timezone = ZoneInfo(hass.config.time_zone)
+    provider = _RecordingProvider(timezone)
+    earliest = date(2026, 1, 1)
+    end_date = date(2026, 12, 14)
+    old_date = date(2026, 2, 1)
+    old_timestamp = datetime.combine(
+        old_date, time.min, tzinfo=timezone
+    ).astimezone(UTC)
+    old_reading = ConsumptionReading(
+        timestamp=old_timestamp,
+        local_date=old_date,
+        local_time="00:00",
+        consumption_kwh=Decimal("2"),
+        measurement_quality="measured",
+    )
+    new_date = date(2026, 12, 14)
+    new_timestamp = datetime.combine(
+        new_date, time(hour=1), tzinfo=timezone
+    ).astimezone(UTC)
+    new_reading = ConsumptionReading(
+        timestamp=new_timestamp,
+        local_date=new_date,
+        local_time="01:00",
+        consumption_kwh=Decimal("1"),
+        measurement_quality="measured",
+    )
+    old_demand = MaximumDemand(old_timestamp, Decimal("2.7"))
+    new_demand = MaximumDemand(new_timestamp, Decimal("3.7"))
+    provider.consumption_response = [old_reading]
+    provider.maximum_demand_response = [old_demand]
+    entry = _config_entry()
+    hass.config_entries.async_forward_entry_setups = AsyncMock()
+
+    with (
+        patch(
+            "custom_components.energy_data.async_get_clientsession",
+            return_value=object(),
+        ),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            return_value=provider,
+        ),
+        patch("custom_components.energy_data.CNMCClient"),
+        patch(
+            "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
+        ),
+    ):
+        await hass.config_entries.async_add(entry)
+        provider.consumption_response = [new_reading]
+        provider.maximum_demand_response = [new_demand]
+
+        await entry.runtime_data.async_force_full_sync_from_button()
+
+    assert entry.runtime_data.data is not None
+    assert entry.runtime_data.data.consumption == (new_reading,)
+    assert entry.runtime_data.data.maximum_demand == (new_demand,)
+    assert provider.contract_calls == 2
+    assert provider.consumption_ranges == [(earliest, end_date)] * 2
+    assert provider.maximum_demand_ranges == [(earliest, end_date)] * 2
+    assert entry.runtime_data.last_update_success is True
+
+
+@pytest.mark.parametrize(
+    ("fail_on_maximum_demand", "expected_maximum_demand_requests"),
+    [(False, 1), (True, 2)],
+)
+async def test_force_full_sync_preserves_snapshot_on_provider_error(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on_maximum_demand: bool,
+    expected_maximum_demand_requests: int,
+) -> None:
+    """Any failed full-range request leaves the complete stored snapshot unchanged."""
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> FrozenDateTime:
+            return cls(2026, 12, 15, 12, tzinfo=tz)
+
+    monkeypatch.setattr(
+        "custom_components.energy_data.coordinator.datetime", FrozenDateTime
+    )
+    timezone = ZoneInfo(hass.config.time_zone)
+    provider = _RecordingProvider(timezone)
+    entry = _config_entry()
+    hass.config_entries.async_forward_entry_setups = AsyncMock()
+
+    with (
+        patch(
+            "custom_components.energy_data.async_get_clientsession",
+            return_value=object(),
+        ),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            return_value=provider,
+        ),
+        patch("custom_components.energy_data.CNMCClient"),
+        patch(
+            "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
+        ),
+        pytest.raises(HomeAssistantError, match="Unable to fully synchronize"),
+    ):
+        await hass.config_entries.async_add(entry)
+        store = Store(
+            hass,
+            STORE_VERSION,
+            f"{DOMAIN}_{entry.entry_id}_electricity_data",
+        )
+        stored_before = await store.async_load()
+        assert stored_before is not None
+
+        provider_error = EnergyDataProviderRateLimitError(
+            "Provider rate limit reached"
+        )
+        if fail_on_maximum_demand:
+            provider.maximum_demand_error = provider_error
+        else:
+            provider.consumption_error = provider_error
+        await entry.runtime_data.async_force_full_sync_from_button()
+
+    stored_after = await store.async_load()
+    assert stored_after is not None
+    assert stored_after == stored_before
+    assert provider.consumption_ranges == [
+        (date(2026, 1, 1), date(2026, 12, 14)),
+        (date(2026, 1, 1), date(2026, 12, 14)),
+    ]
+    assert len(provider.maximum_demand_ranges) == expected_maximum_demand_requests
 
 
 @pytest.mark.parametrize(

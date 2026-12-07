@@ -143,6 +143,14 @@ detalles de sincronización están en
 Al eliminar una Config Entry, `async_remove_entry` borra su Store local de
 lecturas; la limpieza es independiente para cada suministro.
 
+El botón **Forzar resincronización completa** repite explícitamente cada
+recurso desde el inicio histórico que declara el proveedor. Cada respuesta
+se mantiene en memoria hasta que terminan correctamente todas las consultas;
+entonces se persisten juntas las cachés y cursores. Si falla alguna petición,
+se conserva el estado anterior completo. Al completarse, se reconstruyen las
+estadísticas de Recorder desde el histórico reemplazado. La acción no almacena
+respuestas crudas ni se ejecuta automáticamente.
+
 La frecuencia configurada es diaria. El inicio histórico observado se basa en
 la referencia de la API privada, no en un límite confirmado por Datadis. Un
 HTTP 429 se comunica como error; la integración no inventa un `Retry-After` ni

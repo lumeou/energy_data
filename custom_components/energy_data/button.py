@@ -30,6 +30,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             SynchronizeButton(entry.runtime_data),
+            ForceFullSyncButton(entry.runtime_data),
             ReprocessButton(entry.runtime_data),
             CNMCButton(entry.runtime_data),
         ]
@@ -65,6 +66,20 @@ class SynchronizeButton(EnergyDataButton):
     async def async_press(self) -> None:
         """Request a provider refresh."""
         await self.coordinator.async_refresh_from_button()
+
+
+class ForceFullSyncButton(EnergyDataButton):
+    """Replace the local provider history with its full available range."""
+
+    _attr_translation_key = "force_full_sync"
+
+    def __init__(self, coordinator: EnergyDataCoordinator) -> None:
+        """Initialize the full synchronization button."""
+        super().__init__(coordinator, "force_full_sync")
+
+    async def async_press(self) -> None:
+        """Request a full provider synchronization."""
+        await self.coordinator.async_force_full_sync_from_button()
 
 
 class ReprocessButton(EnergyDataButton):

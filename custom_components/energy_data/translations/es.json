@@ -380,6 +380,9 @@
       "synchronize": {
         "name": "Sincronizar ahora"
       },
+      "force_full_sync": {
+        "name": "Forzar resincronización completa"
+      },
       "reprocess_statistics": {
         "name": "Reprocesar costes y estadísticas"
       },

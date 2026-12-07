@@ -22,6 +22,14 @@ reanudar la sincronización.
   un marcador de contratos.
 - Reanudar desde el último cursor correcto con tres días de solapamiento para
   permitir correcciones recientes. Combinar las lecturas de forma idempotente.
+- Ofrecer una resincronización completa explícita que empieza en el límite
+  histórico declarado por el proveedor. Mantener las respuestas en memoria y
+  sustituir cachés y cursores en una única persistencia solo después de que
+  todas las consultas terminen correctamente; cualquier fallo conserva el
+  estado anterior completo. No se reintenta automáticamente.
+- Al completar una resincronización completa, reconstruir las estadísticas de
+  Recorder desde el histórico reemplazado para retirar filas con timestamps
+  antiguos.
 - Un fallo no mueve el cursor de ese recurso. No se considera recuperable una
   respuesta parcial que el proveedor no entregó.
 - Usar Recorder para estadísticas propias de consumo y lectura del histórico
@@ -43,6 +51,9 @@ reanudar la sincronización.
 
 - El solapamiento de tres días no reduce necesariamente la consulta: la API
   observada agrupa consumo por mes, y el mes completo puede volver a solicitarse.
+- Una resincronización completa puede repetir consultas ya completadas si falla
+  una petición; la acción avisa del volumen de peticiones y del riesgo de
+  HTTP 429.
 - No se puede retomar dentro de una petición rechazada ni validar una política
   de cuotas sin evidencia externa.
 - La ventana histórica usada por el cliente procede de evidencia secundaria y

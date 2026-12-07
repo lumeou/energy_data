@@ -337,8 +337,12 @@ async def test_statistics_import_skips_unusable_and_out_of_overlap_readings(
         measurement_quality="measured",
     )
     _set_data(coordinator, consumption=(estimated, unresolved))
+    recorder = SimpleNamespace(async_clear_statistics=Mock())
 
     with patch(
+        "custom_components.energy_data.coordinator.get_instance",
+        return_value=recorder,
+    ), patch(
         "custom_components.energy_data.coordinator.async_add_external_statistics"
     ) as add_statistics:
         coordinator._import_consumption_statistics(coordinator.data, date.min)
@@ -346,6 +350,7 @@ async def test_statistics_import_skips_unusable_and_out_of_overlap_readings(
         coordinator._import_consumption_statistics(coordinator.data, date(2026, 1, 5))
 
     add_statistics.assert_not_called()
+    assert recorder.async_clear_statistics.call_count == 2
 
 
 async def test_tariff_statistics_imports_complete_hourly_costs_per_profile(

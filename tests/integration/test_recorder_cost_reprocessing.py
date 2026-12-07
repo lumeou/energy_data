@@ -12,12 +12,16 @@ import pytest
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.db_schema import Statistics, StatisticsMeta
 from homeassistant.components.recorder.models import (
+    StatisticData,
     StatisticMeanType,
     StatisticMetaData,
 )
+from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+from homeassistant.const import UnitOfEnergy
 from homeassistant.helpers.recorder import async_initialize_recorder, session_scope
 from homeassistant.setup import async_setup_component
+from homeassistant.util.unit_conversion import EnergyConverter
 
 from custom_components.energy_data.const import (
     CONF_CUPS,
@@ -219,6 +223,29 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
         ),
     )
     coordinator.async_set_updated_data(initial_data)
+    consumption_statistic_id = f"{DOMAIN}:{coordinator.supply_id}_consumption"
+    async_add_external_statistics(
+        hass,
+        StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name="Synthetic imported consumption",
+            source=DOMAIN,
+            statistic_id=consumption_statistic_id,
+            unit_class=EnergyConverter.UNIT_CLASS,
+            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        ),
+        [
+            StatisticData(
+                start=datetime.now(UTC).replace(
+                    minute=0, second=0, microsecond=0
+                )
+                - timedelta(days=60),
+                state=999.0,
+                sum=999.0,
+            )
+        ],
+    )
 
     await coordinator.async_reprocess_statistics()
 
@@ -244,6 +271,14 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
         hass, market_statistic_id
     )
     assert default_count == market_count == len(readings)
+    consumption_count, consumption_sum = await _read_imported_cost_statistics(
+        hass, consumption_statistic_id
+    )
+    assert consumption_count == len(readings)
+    if readings:
+        assert consumption_sum == pytest.approx(float(len(readings)))
+    else:
+        assert consumption_sum is None
     if readings:
         assert default_sum == pytest.approx(float(initial_cost))
         assert market_sum == pytest.approx(float(initial_market_cost))
@@ -265,6 +300,14 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     )
     _, default_sum = await _read_imported_cost_statistics(hass, default_statistic_id)
     _, market_sum = await _read_imported_cost_statistics(hass, market_statistic_id)
+    consumption_count, consumption_sum = await _read_imported_cost_statistics(
+        hass, consumption_statistic_id
+    )
+    assert consumption_count == len(readings)
+    if readings:
+        assert consumption_sum == pytest.approx(float(len(readings)))
+    else:
+        assert consumption_sum is None
     if readings:
         assert default_sum == pytest.approx(float(updated_cost))
         assert market_sum == pytest.approx(float(updated_market_cost))

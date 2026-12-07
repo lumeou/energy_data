@@ -86,6 +86,7 @@ if TYPE_CHECKING:
     from .api.cnmc.models import CNMCBillEstimate
 _LOGGER = logging.getLogger(__name__)
 _STORE_KEY = "electricity_data"
+_STATISTICS_EARLIEST_TIME = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _profile_configured_entities(profile: ConfiguredTariffProfile) -> dict[str, str]:
@@ -100,6 +101,14 @@ def _tariff_cost_statistic_id(supply_id: str, profile_id: str) -> str:
     """Build an opaque, stable Recorder statistic ID for one tariff profile."""
     profile_hash = hashlib.sha256(profile_id.encode()).hexdigest()[:12]
     return f"{DOMAIN}:{supply_id}_{profile_hash}_tariff_cost"
+
+
+def _statistics_start_time(start_date: date, timezone: ZoneInfo) -> datetime:
+    """Convert a local import date to a safe UTC Recorder clear boundary."""
+    if start_date == date.min:
+        # Recorder subtracts the statistic period from this value while clearing.
+        return _STATISTICS_EARLIEST_TIME
+    return datetime.combine(start_date, time.min, tzinfo=timezone).astimezone(UTC)
 
 
 def _entry_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -224,6 +233,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self.supply_id = hashlib.sha256(self.supply.cups.encode()).hexdigest()[:20]
         self._store = _entry_store(hass, entry.entry_id)
         self._stored: dict[str, Any] | None = None
+        self._force_full_sync_requested = False
         try:
             self.tariff_profiles = parse_configured_tariff_profiles(dict(entry.options))
         except ValueError as err:
@@ -261,6 +271,17 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         if not self.last_update_success:
             raise HomeAssistantError("Unable to synchronize electricity data")
 
+    async def async_force_full_sync_from_button(self) -> None:
+        """Replace stored provider history with the provider's full available range."""
+        self._force_full_sync_requested = True
+        try:
+            await self.async_refresh()
+            full_sync_completed = not self._force_full_sync_requested
+        finally:
+            self._force_full_sync_requested = False
+        if not full_sync_completed or not self.last_update_success:
+            raise HomeAssistantError("Unable to fully synchronize electricity data")
+
     async def _async_setup(self) -> None:
         """Load the cached history before the first incremental update."""
         stored = await self._store.async_load()
@@ -270,39 +291,73 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
 
     async def _async_update_data(self) -> EnergyData:
         """Fetch new readings and update the local history."""
+        force_full_sync = self._force_full_sync_requested
+        self._force_full_sync_requested = False
         now = datetime.now(self.timezone)
         today = now.date()
         end_date = today - timedelta(days=1)
 
         try:
             contracts = self._load_contracts()
-            if not self._contracts_are_synced():
+            if force_full_sync:
                 contracts = await self.provider.async_get_contracts(self.supply)
-                await self._async_persist_partial(contracts=contracts)
-
-            consumption_start = self._sync_start_date(
-                today, "consumption_synced_through"
-            )
-            if consumption_start <= end_date:
-                readings = await self.provider.async_get_consumption(
-                    self.supply, consumption_start, end_date
-                )
+                full_sync_start = self.provider.oldest_supported_date(today)
+                consumption_start = full_sync_start
+                maximum_demand_start = full_sync_start
+                readings = None
+                if consumption_start is not None and consumption_start <= end_date:
+                    readings = await self.provider.async_get_consumption(
+                        self.supply, consumption_start, end_date
+                    )
+                maximum_demand = None
+                if (
+                    maximum_demand_start is not None
+                    and maximum_demand_start <= end_date
+                ):
+                    maximum_demand = await self.provider.async_get_maximum_demand(
+                        self.supply, maximum_demand_start, end_date
+                    )
                 await self._async_persist_partial(
+                    contracts=contracts,
                     consumption=readings,
-                    consumption_synced_through=end_date,
-                )
-
-            maximum_demand_start = self._sync_start_date(
-                today, "maximum_demand_synced_through"
-            )
-            if maximum_demand_start <= end_date:
-                maximum_demand = await self.provider.async_get_maximum_demand(
-                    self.supply, maximum_demand_start, end_date
-                )
-                await self._async_persist_partial(
+                    consumption_synced_through=(
+                        end_date if readings is not None else None
+                    ),
                     maximum_demand=maximum_demand,
-                    maximum_demand_synced_through=end_date,
+                    maximum_demand_synced_through=(
+                        end_date if maximum_demand is not None else None
+                    ),
+                    replace_consumption=readings is not None,
+                    replace_maximum_demand=maximum_demand is not None,
                 )
+            else:
+                if not self._contracts_are_synced():
+                    contracts = await self.provider.async_get_contracts(self.supply)
+                    await self._async_persist_partial(contracts=contracts)
+
+                consumption_start = self._sync_start_date(
+                    today, "consumption_synced_through"
+                )
+                if consumption_start <= end_date:
+                    readings = await self.provider.async_get_consumption(
+                        self.supply, consumption_start, end_date
+                    )
+                    await self._async_persist_partial(
+                        consumption=readings,
+                        consumption_synced_through=end_date,
+                    )
+
+                maximum_demand_start = self._sync_start_date(
+                    today, "maximum_demand_synced_through"
+                )
+                if maximum_demand_start <= end_date:
+                    maximum_demand = await self.provider.async_get_maximum_demand(
+                        self.supply, maximum_demand_start, end_date
+                    )
+                    await self._async_persist_partial(
+                        maximum_demand=maximum_demand,
+                        maximum_demand_synced_through=end_date,
+                    )
         except EnergyDataProviderAuthenticationError as err:
             raise ConfigEntryAuthFailed from err
         except EnergyDataProviderRateLimitError as err:
@@ -324,7 +379,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         ) = await self._async_cost_summaries(
             merged_readings,
             now,
-            statistics_start=(date.min if self.data is None else consumption_start),
+            statistics_start=(
+                date.min
+                if self.data is None or force_full_sync
+                else consumption_start
+            ),
         )
         data = EnergyData(
             supply=self.supply,
@@ -340,7 +399,9 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         stored = self._serialize(data)
         await self._store.async_save(stored)
         self._stored = stored
-        self._import_consumption_statistics(data, consumption_start)
+        self._import_consumption_statistics(
+            data, date.min if force_full_sync else consumption_start
+        )
         return data
 
     async def _async_cost_summaries(
@@ -533,13 +594,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         import_start = (
             date.min if start_date == date.min else start_date - SYNC_OVERLAP
         )
-        start_time = (
-            datetime.min.replace(tzinfo=UTC)
-            if import_start == date.min
-            else datetime.combine(
-                import_start, time.min, tzinfo=self.timezone
-            ).astimezone(UTC)
-        )
+        start_time = _statistics_start_time(import_start, self.timezone)
         end_time = datetime.now(UTC)
         if start_time >= end_time:
             return
@@ -865,17 +920,42 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         consumption_synced_through: date | None = None,
         maximum_demand: list[MaximumDemand] | None = None,
         maximum_demand_synced_through: date | None = None,
+        replace_consumption: bool = False,
+        replace_maximum_demand: bool = False,
     ) -> None:
         """Persist each successful provider resource before requesting the next."""
         if consumption is not None and consumption_synced_through is None:
             raise ValueError("A successful consumption request needs a sync cursor")
         if maximum_demand is not None and maximum_demand_synced_through is None:
             raise ValueError("A successful maximum-demand request needs a sync cursor")
+        if replace_consumption and consumption is None:
+            raise ValueError("Replacing consumption needs a successful response")
+        if replace_maximum_demand and maximum_demand is None:
+            raise ValueError("Replacing maximum demand needs a successful response")
+
+        if replace_consumption:
+            if consumption is None:
+                raise ValueError("Replacing consumption needs a successful response")
+            stored_consumption = consumption
+        else:
+            stored_consumption = self._merge_consumption(
+                self._load_consumption(), consumption or []
+            )
+        if replace_maximum_demand:
+            if maximum_demand is None:
+                raise ValueError(
+                    "Replacing maximum demand needs a successful response"
+                )
+            stored_maximum_demand = maximum_demand
+        else:
+            stored_maximum_demand = self._merge_maximum(
+                self._load_maximum_demand(), maximum_demand or []
+            )
 
         stored = self._serialize_components(
             contracts if contracts is not None else self._load_contracts(),
-            self._merge_consumption(self._load_consumption(), consumption or []),
-            self._merge_maximum(self._load_maximum_demand(), maximum_demand or []),
+            stored_consumption,
+            stored_maximum_demand,
         )
         if self._stored and "last_synced" in self._stored:
             stored["last_synced"] = self._stored["last_synced"]
@@ -969,6 +1049,18 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             unit_class=EnergyConverter.UNIT_CLASS,
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
+        import_start = (
+            date.min if start_date == date.min else start_date - SYNC_OVERLAP
+        )
+        start_time = _statistics_start_time(import_start, self.timezone)
+        end_time = datetime.now(UTC)
+        if start_time >= end_time:
+            return
+        get_instance(self.hass).async_clear_statistics(
+            [statistic_id],
+            start_time=start_time,
+            end_time=end_time,
+        )
         measured = sorted(
             (
                 item
@@ -984,7 +1076,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         if not measured:
             return
 
-        import_start = date.min if start_date == date.min else start_date - SYNC_OVERLAP
         cumulative = Decimal(0)
         statistics: list[StatisticData] = []
         for item in measured:

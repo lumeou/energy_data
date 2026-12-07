@@ -128,6 +128,13 @@ de reproceso recalcula estadísticas con lecturas guardadas localmente e
 históricos de Recorder, sin contactar con Datadis. Si alguna acción falla,
 Home Assistant muestra el error en lugar de tratarla como completada.
 
+El botón **Forzar resincronización completa** vuelve a solicitar a Datadis el
+histórico disponible para contratos, consumo y demanda máxima. Puede generar
+muchas consultas y recibir HTTP 429; no lo pulses repetidamente tras un 429.
+La caché y los cursores solo se sustituyen cuando todas las consultas terminan
+correctamente; si falla alguna, se conserva el estado anterior completo. La
+integración no guarda respuestas crudas.
+
 Solo las lecturas marcadas como reales y con un instante inequívoco se
 importan en las estadísticas de largo plazo de datos medidos. Las lecturas
 estimadas y las horas cuyo inicio no pueda resolverse por DST no se convierten
