@@ -8,6 +8,17 @@ privados y no deben versionarse.
 
 ## Entradas
 
+### 2026-12-07 — Datadis, descarga de agosto
+
+- **Tipo:** resultado comunicado por el usuario de una validación local.
+- **Resultado:** el usuario informó que la descarga de agosto de 2025 terminó
+  correctamente. No se comunicaron conteos de lecturas, calidad ni endpoints
+  concretos.
+- **Conclusión:** evidencia de una ejecución exitosa, sin datos suficientes
+  para afirmar cobertura completa o calidad horaria.
+- **Privacidad:** no se conservaron lecturas, identificadores, credenciales ni
+  respuestas originales.
+
 ### 2026-12-07 — CNMC, simulación PVPC
 
 - **Tipo:** resultado comunicado por el usuario de una validación live

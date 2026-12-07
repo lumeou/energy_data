@@ -50,9 +50,10 @@ uv run python -m scripts.validate_live_apis
 El script pide el CUPS sin mostrarlo, presenta un resumen y no guarda datos por
 defecto. La consulta de consumo de Datadis tiene granularidad mensual en la
 implementación observada; cambiar el día del mismo mes no equivale a una nueva
-consulta. El script separa inicios de peticiones al menos 30 segundos, pero
-eso no evita límites mayores. Ante un 429, detén los intentos y no vuelvas a
-consultar hasta decidir que ha pasado el cooldown.
+consulta. El script realiza las peticiones requeridas de forma secuencial, sin
+pausas artificiales ni reintentos automáticos. Ante un 429, detén los intentos:
+repetir consultas puede prolongar el bloqueo y el cooldown exacto no está
+confirmado.
 
 Para un rango explícito de solo consumo, incluyendo varios meses:
 

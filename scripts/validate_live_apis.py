@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from custom_components.energy_data.models import Supply
 
 TIME_ZONE = ZoneInfo("Europe/Madrid")
-DATADIS_REQUEST_INTERVAL_SECONDS = 30
 
 
 def _arguments() -> argparse.Namespace:
@@ -437,14 +436,6 @@ def _validate_sanitized_output_path(path: Path) -> None:
         )
 
 
-def _remaining_datadis_delay(
-    last_request_started: float | None, now: float
-) -> float:
-    if last_request_started is None:
-        return 0
-    return max(0.0, DATADIS_REQUEST_INTERVAL_SECONDS - (now - last_request_started))
-
-
 async def _async_run(
     send_cnmc: bool,
     consumption_only: bool,
@@ -462,24 +453,7 @@ async def _async_run(
 
     async with ClientSession() as session:
         datadis = DatadisClient(session, username, password, TIME_ZONE)
-        loop = asyncio.get_running_loop()
-        last_request_started: float | None = None
-
-        async def pace_datadis_request() -> None:
-            nonlocal last_request_started
-            now = loop.time()
-            remaining = _remaining_datadis_delay(last_request_started, now)
-            if remaining > 0:
-                print(
-                    "Pausing "
-                    f"{remaining:.1f} seconds before the next Datadis request."
-                )
-                await asyncio.sleep(remaining)
-            last_request_started = loop.time()
-
-        await pace_datadis_request()
         await datadis.async_authenticate()
-        await pace_datadis_request()
         supplies = await datadis.async_get_supplies()
         if not supplies:
             print("Datadis authentication succeeded; no supplies were returned.")
@@ -506,7 +480,6 @@ async def _async_run(
             )
 
         if not consumption_only:
-            await pace_datadis_request()
             print("Requesting Datadis contract records.")
             contracts = await datadis.async_get_contracts(supply)
             active_contracts = [
@@ -527,7 +500,6 @@ async def _async_run(
                     else "not available"
                 )
             )
-        await pace_datadis_request()
         print("Requesting Datadis consumption readings.")
         readings = await datadis.async_get_consumption(
             supply, start_date, end_date
@@ -544,7 +516,6 @@ async def _async_run(
             )
 
         if not consumption_only:
-            await pace_datadis_request()
             print("Requesting Datadis maximum-demand records.")
             maximum_demand = await datadis.async_get_maximum_demand(
                 supply, start_date, end_date

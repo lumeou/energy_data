@@ -24,7 +24,6 @@ from custom_components.energy_data.models import (
 from scripts.validate_live_apis import (
     _arguments,
     _load_sanitized_input,
-    _remaining_datadis_delay,
     _summarize_readings,
     _write_sanitized_readings,
 )
@@ -278,12 +277,6 @@ def test_sanitized_cnmc_path_never_constructs_datadis_client(
     ]
 
 
-def test_datadis_request_pacing_maintains_thirty_second_minimum() -> None:
-    assert _remaining_datadis_delay(None, 100.0) == 0
-    assert _remaining_datadis_delay(100.0, 110.0) == 20.0
-    assert _remaining_datadis_delay(100.0, 131.0) == 0
-
-
 def test_consumption_only_requires_explicit_month_scoped_dates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -335,6 +328,7 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
     tmp_path: Path,
 ) -> None:
     requests: list[str] = []
+    sleep_calls: list[float] = []
     credentials = iter(("username", "password", "private-cups"))
     output_path = tmp_path / "readings.json"
 
@@ -383,8 +377,12 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
 
     monkeypatch.setattr(live_validation, "ClientSession", fake_session)
     monkeypatch.setattr(live_validation, "DatadisClient", FakeDatadisClient)
-    monkeypatch.setattr(live_validation, "DATADIS_REQUEST_INTERVAL_SECONDS", 0)
     monkeypatch.setattr(live_validation, "getpass", lambda _prompt: next(credentials))
+
+    async def record_sleep(delay: float, _result: object = None) -> None:
+        sleep_calls.append(delay)
+
+    monkeypatch.setattr(live_validation.asyncio, "sleep", record_sleep)
 
     asyncio.run(
         live_validation._async_run(
@@ -397,6 +395,7 @@ def test_consumption_only_skips_contract_and_maximum_demand_requests(
     )
 
     assert requests == ["authenticate", "supplies", "consumption"]
+    assert sleep_calls == []
     serialized = output_path.read_text(encoding="utf-8")
     payload = json.loads(serialized)
     assert payload["schema_version"] == 2
