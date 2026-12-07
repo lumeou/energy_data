@@ -39,15 +39,14 @@ reanudar las validaciones live bloqueadas.
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
 | 1 | HIST-01 | Hecho | Exponer costes y métricas horarios, diarios y mensuales por perfil sobre el histórico local; cobertura explícita, acción con respuesta y estadísticas de Recorder. Depende de TAR-06. |
-| 2 | GATE-DATADIS | Prueba inicial realizada | El usuario comunicó una descarga de agosto exitosa y autorizó contrastar una muestra del 2025-08-01: las etiquetas web de fin `01:00`–`24:00` coinciden con la API, que representa el cierre `24:00` como `00:00` en la misma fecha. Evidencia limitada a una muestra/suministro; no confirma límites históricos, rate limit, contratos, demanda máxima, otras distribuidoras ni instalación real. Si vuelve a ocurrir un 429, detener reintentos y esperar indicación. |
-| 3 | GATE-CNMC | Repetición con export corregido completada; gate parcial | CNMC aceptó el export v3 de julio y completó la estimación. La comparación web/API de agosto y la regresión offline parser→CSV CNMC respaldan el mapeo temporal; esto no acredita paridad con factura, otros períodos, días DST ni límites/retención. Véase [registro de validación](validation-log.md). |
+| 2 | LOCAL-HA-01 | Hecho | Auditar setup, sincronización inicial, unload/reload y persistencia incremental de una Config Entry con proveedores simulados. Una prueba de integración confirma que tras recargar se restaura el histórico, se omite la descarga de contratos y consumo/demanda solo consultan la ventana de corrección; sin llamadas reales a proveedores. Suite local: 282 pruebas, Ruff y mypy correctos. |
+| 3 | GATE-DATADIS | Prueba inicial realizada | Una consulta de tres meses completó la descarga, confirmando consulta multimensual al menos para ese rango. La consulta de casi 24 meses recibió HTTP 429; no distingue rate limit de un límite de rango. Evidencia temporal adicional de una muestra/suministro: las etiquetas web de fin `01:00`–`24:00` coinciden con la API, que representa el cierre `24:00` como `00:00` en la misma fecha. No confirma el máximo histórico, contratos, demanda máxima, otras distribuidoras ni instalación real. |
+| 4 | GATE-CNMC | Repetición con export corregido completada; gate parcial | CNMC aceptó el export v3 de julio y completó la estimación. La comparación web/API de agosto y la regresión offline parser→CSV CNMC respaldan el mapeo temporal; esto no acredita paridad con factura, otros períodos, días DST ni límites/retención. Véase [registro de validación](validation-log.md). |
 
 La cola contiene la ruta local prioritaria y los gates externos, no un
-historial de tareas ya cerradas. Las tareas restantes siguen agrupadas por tema
-en las tablas siguientes; no iniciar validaciones live mientras siga vigente
-el bloqueo indicado en GATE-DATADIS. HIST-01, ARC-06 y TAR-06 están
-completadas. No queda una tarea local elegible en esta cola; los siguientes
-elementos requieren resolver sus gates externos.
+historial de tareas ya cerradas. LOCAL-HA-01 queda completada; no iniciar una
+validación live por el mero hecho de avanzar en la cola. HIST-01, ARC-06 y
+TAR-06 también están completadas.
 
 ## Revisión de Home Assistant Integration Quality Scale
 
@@ -208,7 +207,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | UX-01 | En curso | Revisar catálogo y traducciones de sensores/botones contra el contrato real de Datadis y el estado de cada cálculo. |
 | UX-02 | Hecho | Identificadores derivados de forma opaca y estable; no hay IDs publicados todavía. Antes de una publicación, congelar las identidades y preparar migración para cualquier cambio posterior. |
 | UX-03 | Hecho | Advertir que estadísticas de Datadis y una fuente local como Envoy pueden duplicar importación en el panel Energy; participación en el panel sigue siendo opcional. |
-| UX-04 | Hecho | Cobertura offline de Config Flow, opciones y ciclo de vida; incluye errores de credenciales/conexión, recuperación, actualización de contraseña y retirada aislada por entrada. `config_flow.py` tiene 100% de cobertura. La compatibilidad con el mínimo declarado sigue pendiente de verificación explícita. |
+| UX-04 | Hecho | Cobertura offline de Config Flow, opciones y ciclo de vida; incluye errores de credenciales/conexión, recuperación, actualización de contraseña, retirada aislada por entrada y persistencia de cursores al recargar. `config_flow.py` tiene 100% de cobertura. La compatibilidad con el mínimo declarado sigue pendiente de verificación explícita. |
 | UX-05 | Aplazado | Tarjeta Lovelace propia; usar sensores y tarjetas estándar para el MVP. |
 | UX-06 | Pendiente | Decidir si hace falta una plataforma de diagnósticos; si se implementa, validar explícitamente que redacta CUPS, credenciales, tokens y respuestas. |
 | HIST-01 | Hecho | Calcular y exponer por perfil historial horario, diario y mensual con días, kWh, kWh/día, importe, cent/kWh y €/día; cobertura explícita, respuesta para tablas/automatizaciones y estadísticas horarias de Recorder. Períodos incompletos no presentan un subtotal como total. Depende de TAR-06. Validado con la suite local. |

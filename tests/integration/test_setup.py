@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, time, tzinfo
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry
@@ -31,6 +34,13 @@ from custom_components.energy_data.const import (
     CONF_USERNAME,
     DOMAIN,
     STORE_VERSION,
+    SYNC_OVERLAP,
+)
+from custom_components.energy_data.models import (
+    ConsumptionReading,
+    Contract,
+    MaximumDemand,
+    Supply,
 )
 
 if TYPE_CHECKING:
@@ -56,6 +66,57 @@ def _config_entry() -> ConfigEntry:
         discovery_keys={},
         subentries_data=(),
     )
+
+
+class _RecordingProvider:
+    """Return deterministic data and record every requested synchronization range."""
+
+    def __init__(self, timezone: ZoneInfo) -> None:
+        self.timezone = timezone
+        self.contract_calls = 0
+        self.consumption_ranges: list[tuple[date, date]] = []
+        self.maximum_demand_ranges: list[tuple[date, date]] = []
+
+    def oldest_supported_date(self, today: date) -> date:
+        return date(today.year, 1, 1)
+
+    async def async_get_contracts(self, _supply: Supply) -> list[Contract]:
+        self.contract_calls += 1
+        return [
+            Contract(
+                start_date=None,
+                end_date=None,
+                marketer="Synthetic marketer",
+                distributor_code="1234",
+                contracted_power_kw=(Decimal("4.6"), Decimal("4.6")),
+            )
+        ]
+
+    async def async_get_consumption(
+        self, _supply: Supply, start_date: date, end_date: date
+    ) -> list[ConsumptionReading]:
+        self.consumption_ranges.append((start_date, end_date))
+        timestamp = datetime.combine(
+            end_date, time.min, tzinfo=self.timezone
+        ).astimezone(UTC)
+        return [
+            ConsumptionReading(
+                timestamp=timestamp,
+                local_date=end_date,
+                local_time="00:00",
+                consumption_kwh=Decimal("1"),
+                measurement_quality="measured",
+            )
+        ]
+
+    async def async_get_maximum_demand(
+        self, _supply: Supply, start_date: date, end_date: date
+    ) -> list[MaximumDemand]:
+        self.maximum_demand_ranges.append((start_date, end_date))
+        timestamp = datetime.combine(
+            end_date, time.min, tzinfo=self.timezone
+        ).astimezone(UTC)
+        return [MaximumDemand(timestamp, Decimal("3.7"))]
 
 
 async def test_setup_entry_refreshes_coordinator_before_forwarding_platforms(
@@ -89,6 +150,92 @@ async def test_setup_entry_refreshes_coordinator_before_forwarding_platforms(
     assert entry.runtime_data is coordinator
     coordinator.async_config_entry_first_refresh.assert_awaited_once()
     forward_setups.assert_awaited_once_with(entry, [Platform.SENSOR, Platform.BUTTON])
+
+
+async def test_config_entry_reload_resumes_from_persisted_sync_cursors(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reload restores stored history and requests only the correction overlap."""
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> FrozenDateTime:
+            return cls(2026, 12, 15, 12, tzinfo=tz)
+
+    monkeypatch.setattr(
+        "custom_components.energy_data.coordinator.datetime", FrozenDateTime
+    )
+    timezone = ZoneInfo(hass.config.time_zone)
+    provider = _RecordingProvider(timezone)
+    entry = _config_entry()
+    forward_setups = AsyncMock()
+    unload_platforms = AsyncMock()
+    hass.config_entries.async_forward_entry_setups = forward_setups
+    hass.config_entries.async_unload_platforms_or_raise = unload_platforms
+
+    with (
+        patch(
+            "custom_components.energy_data.async_get_clientsession",
+            return_value=object(),
+        ),
+        patch(
+            "custom_components.energy_data.create_energy_data_provider",
+            return_value=provider,
+        ),
+        patch("custom_components.energy_data.CNMCClient"),
+        patch(
+            "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
+        ),
+    ):
+        await hass.config_entries.async_add(entry)
+
+        assert entry.runtime_data.data is not None
+        initial_coordinator = entry.runtime_data
+        end_date = date(2026, 12, 14)
+        earliest = date(2026, 1, 1)
+        assert provider.contract_calls == 1
+        assert provider.consumption_ranges == [(earliest, end_date)]
+        assert provider.maximum_demand_ranges == [(earliest, end_date)]
+
+        store = Store(
+            hass,
+            STORE_VERSION,
+            f"{DOMAIN}_{entry.entry_id}_electricity_data",
+        )
+        stored = await store.async_load()
+        assert stored is not None
+        assert stored["consumption_synced_through"] == end_date.isoformat()
+        assert stored["maximum_demand_synced_through"] == end_date.isoformat()
+
+        assert await hass.config_entries.async_reload(entry.entry_id)
+
+    assert entry.runtime_data is not initial_coordinator
+    assert entry.runtime_data.data is not None
+    assert provider.contract_calls == 1
+    expected_overlap_start = end_date - SYNC_OVERLAP
+    assert provider.consumption_ranges == [
+        (earliest, end_date),
+        (expected_overlap_start, end_date),
+    ]
+    assert provider.maximum_demand_ranges == [
+        (earliest, end_date),
+        (expected_overlap_start, end_date),
+    ]
+    unload_platforms.assert_awaited_once_with(
+        entry, [Platform.SENSOR, Platform.BUTTON]
+    )
+    assert forward_setups.await_count == 2
+    forward_setups.assert_awaited_with(entry, [Platform.SENSOR, Platform.BUTTON])
+    assert len(entry.runtime_data.data.consumption) == 1
+    assert len(entry.runtime_data.data.maximum_demand) == 1
 
 
 @pytest.mark.parametrize(
