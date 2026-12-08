@@ -146,6 +146,12 @@ detalles de sincronización están en
 Al eliminar una Config Entry, `async_remove_entry` borra su Store local de
 lecturas; la limpieza es independiente para cada suministro.
 
+Si existe un Store, el refresco inicial de Home Assistant restaura ese histórico
+sin consultar al proveedor. Las consultas quedan para el ciclo diario o una
+acción explícita de sincronización. Una Config Entry sin Store conserva su
+carga inicial del proveedor; un Store parcial permite completar el setup y
+reanudar posteriormente sin repetir automáticamente el recurso pendiente.
+
 El botón **Forzar resincronización completa** repite explícitamente cada
 recurso desde el inicio histórico que declara el proveedor. Cada respuesta
 se mantiene en memoria hasta que terminan correctamente todas las consultas;

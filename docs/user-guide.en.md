@@ -123,6 +123,12 @@ recalculates statistics from locally stored readings and Recorder prices
 without contacting Datadis. If an action fails, Home Assistant reports the
 error instead of treating it as successful.
 
+On Home Assistant startup or reload, if a local Store already exists, the
+integration serves that cache without contacting Datadis. The next update runs
+on the daily schedule or when **Synchronize now** is pressed. A new entry with
+no Store still needs an initial fetch; with only a partial cache, the last-sync
+sensor may remain unknown until an update succeeds.
+
 The **Force full synchronization** button requests the available history for
 contracts, consumption and maximum demand again. This can generate many
 requests and may receive HTTP 429; do not press it repeatedly after a 429.

@@ -148,9 +148,10 @@ class EnergyData:
     contracts: tuple[Contract, ...]
     consumption: tuple[ConsumptionReading, ...]
     maximum_demand: tuple[MaximumDemand, ...]
-    last_synced: datetime
+    last_synced: datetime | None
     energy_cost: EnergyCostSummary
     tariff_cost: TariffCostSummary
+    as_of_date: date | None = None
     tariff_profile_costs: tuple[TariffProfileCost, ...] = ()
     cnmc_estimate: CNMCBillEstimate | None = None
 
@@ -189,7 +190,11 @@ class EnergyData:
     @property
     def current_contract(self) -> Contract | None:
         """Return the contract active today, if the provider reports one."""
-        today = self.last_synced.date()
+        today = self.as_of_date
+        if today is None:
+            if self.last_synced is None:
+                return None
+            today = self.last_synced.date()
         active = [
             contract
             for contract in self.contracts
@@ -233,6 +238,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self.supply_id = hashlib.sha256(self.supply.cups.encode()).hexdigest()[:20]
         self._store = _entry_store(hass, entry.entry_id)
         self._stored: dict[str, Any] | None = None
+        self._use_cached_store_on_startup = False
         self._force_full_sync_requested = False
         try:
             self.tariff_profiles = parse_configured_tariff_profiles(dict(entry.options))
@@ -288,18 +294,25 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         if stored is not None and not isinstance(stored, dict):
             raise UpdateFailed("Stored electricity data has an invalid shape")
         self._stored = stored
+        self._use_cached_store_on_startup = stored is not None
 
     async def _async_update_data(self) -> EnergyData:
         """Fetch new readings and update the local history."""
         force_full_sync = self._force_full_sync_requested
         self._force_full_sync_requested = False
+        use_cached_store = (
+            self._use_cached_store_on_startup and not force_full_sync
+        )
+        self._use_cached_store_on_startup = False
         now = datetime.now(self.timezone)
         today = now.date()
         end_date = today - timedelta(days=1)
 
         try:
             contracts = self._load_contracts()
-            if force_full_sync:
+            if use_cached_store:
+                consumption_start = date.min
+            elif force_full_sync:
                 contracts = await self.provider.async_get_contracts(self.supply)
                 full_sync_start = self.provider.oldest_supported_date(today)
                 consumption_start = full_sync_start
@@ -390,17 +403,22 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             contracts=tuple(contracts),
             consumption=tuple(merged_readings),
             maximum_demand=tuple(merged_maximum),
-            last_synced=now,
+            last_synced=self._load_last_synced() if use_cached_store else now,
+            as_of_date=today,
             energy_cost=energy_cost,
             tariff_cost=tariff_cost,
             tariff_profile_costs=tariff_profile_costs,
             cnmc_estimate=self.data.cnmc_estimate if self.data else None,
         )
-        stored = self._serialize(data)
-        await self._store.async_save(stored)
-        self._stored = stored
+        if not use_cached_store:
+            stored = self._serialize(data)
+            await self._store.async_save(stored)
+            self._stored = stored
         self._import_consumption_statistics(
-            data, date.min if force_full_sync else consumption_start
+            data,
+            date.min
+            if force_full_sync or use_cached_store
+            else consumption_start,
         )
         return data
 
@@ -661,8 +679,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         except ValueError as err:
             raise UpdateFailed(f"Stored {cursor_key} is invalid") from err
 
-    def _legacy_sync_date(self) -> date | None:
-        """Recover the last successful date from stores created before cursors."""
+    def _load_last_synced(self) -> datetime | None:
+        """Restore the timestamp of the last successful provider update."""
         if not self._stored or "last_synced" not in self._stored:
             return None
         value = self._stored["last_synced"]
@@ -672,6 +690,15 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             last_synced = datetime.fromisoformat(value)
         except ValueError as err:
             raise UpdateFailed("Stored last_synced is invalid") from err
+        if last_synced.tzinfo is None or last_synced.utcoffset() is None:
+            raise UpdateFailed("Stored last_synced is invalid")
+        return last_synced.astimezone(self.timezone)
+
+    def _legacy_sync_date(self) -> date | None:
+        """Recover the last successful date from stores created before cursors."""
+        last_synced = self._load_last_synced()
+        if last_synced is None:
+            return None
         return last_synced.date() - timedelta(days=1)
 
     def _contracts_are_synced(self) -> bool:
@@ -921,7 +948,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 ),
             }
         )
-        stored["last_synced"] = data.last_synced.isoformat()
+        if data.last_synced is not None:
+            stored["last_synced"] = data.last_synced.isoformat()
         return stored
 
     async def _async_persist_partial(

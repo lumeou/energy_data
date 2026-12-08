@@ -168,11 +168,11 @@ async def test_setup_entry_refreshes_coordinator_before_forwarding_platforms(
     forward_setups.assert_awaited_once_with(entry, [Platform.SENSOR, Platform.BUTTON])
 
 
-async def test_config_entry_reload_resumes_from_persisted_sync_cursors(
+async def test_config_entry_reload_uses_store_until_requested_sync(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Reload restores stored history and requests only the correction overlap."""
+    """Reload serves stored history without a provider request until requested."""
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -236,6 +236,20 @@ async def test_config_entry_reload_resumes_from_persisted_sync_cursors(
     assert entry.runtime_data is not initial_coordinator
     assert entry.runtime_data.data is not None
     assert provider.contract_calls == 1
+    assert entry.runtime_data.data.last_synced == initial_coordinator.data.last_synced
+    assert provider.consumption_ranges == [(earliest, end_date)]
+    assert provider.maximum_demand_ranges == [(earliest, end_date)]
+
+    with (
+        patch(
+            "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
+            new=AsyncMock(return_value={}),
+        ),
+        patch.object(entry.runtime_data, "_import_consumption_statistics"),
+        patch.object(entry.runtime_data, "_import_tariff_cost_statistics"),
+    ):
+        await entry.runtime_data.async_refresh_from_button()
+
     expected_overlap_start = end_date - SYNC_OVERLAP
     assert provider.consumption_ranges == [
         (earliest, end_date),

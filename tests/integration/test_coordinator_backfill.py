@@ -163,6 +163,7 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
         rate_limited_endpoint == "maximum_demand"
     )
 
+    earliest = oldest_supported_month(today)
     resumed_coordinator = EnergyDataCoordinator(
         hass,
         entry,
@@ -176,9 +177,21 @@ async def test_backfill_persists_successful_endpoint_and_resumes_after_rate_limi
         patch.object(resumed_coordinator, "_import_consumption_statistics"),
         patch.object(resumed_coordinator, "_import_tariff_cost_statistics"),
     ):
+        cached_data = await resumed_coordinator._async_update_data()
+        assert cached_data.last_synced is None
+        assert client.contract_calls == 1
+        assert client.consumption_ranges == [(earliest, end_date)]
+        assert client.maximum_demand_ranges == (
+            [(earliest, end_date)]
+            if rate_limited_endpoint == "maximum_demand"
+            else []
+        )
+        if rate_limited_endpoint == "maximum_demand":
+            assert cached_data.consumption == (reading,)
+        else:
+            assert cached_data.consumption == ()
         data = await resumed_coordinator._async_update_data()
 
-    earliest = oldest_supported_month(today)
     assert client.contract_calls == 1
     expected_consumption_ranges = [(earliest, end_date)]
     if rate_limited_endpoint == "maximum_demand":

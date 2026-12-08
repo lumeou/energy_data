@@ -22,6 +22,10 @@ reanudar la sincronización.
   un marcador de contratos.
 - Reanudar desde el último cursor correcto con tres días de solapamiento para
   permitir correcciones recientes. Combinar las lecturas de forma idempotente.
+- Si ya existe un Store local, restaurarlo durante el refresco inicial y no
+  contactar con el proveedor al arrancar o recargar Home Assistant. Dejar las
+  consultas para el intervalo diario o una acción explícita. Una entrada nueva
+  sin Store conserva la carga inicial.
 - Ofrecer una resincronización completa explícita que empieza en el límite
   histórico declarado por el proveedor. Mantener las respuestas en memoria y
   sustituir cachés y cursores en una única persistencia solo después de que
@@ -54,6 +58,9 @@ reanudar la sincronización.
 - Una resincronización completa puede repetir consultas ya completadas si falla
   una petición; la acción avisa del volumen de peticiones y del riesgo de
   HTTP 429.
+- El arranque desde caché puede mostrar datos antiguos hasta la próxima
+  actualización diaria o una sincronización explícita; una caché parcial puede
+  no tener todavía un timestamp de última sincronización.
 - No se puede retomar dentro de una petición rechazada ni validar una política
   de cuotas sin evidencia externa.
 - La ventana histórica usada por el cliente procede de evidencia secundaria y

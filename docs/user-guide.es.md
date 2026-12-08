@@ -128,6 +128,13 @@ de reproceso recalcula estadísticas con lecturas guardadas localmente e
 históricos de Recorder, sin contactar con Datadis. Si alguna acción falla,
 Home Assistant muestra el error en lugar de tratarla como completada.
 
+Al iniciar o recargar Home Assistant, si ya existe un Store local, la
+integración presenta esos datos sin contactar con Datadis. La siguiente
+actualización se hará en el ciclo diario o al pulsar **Sincronizar ahora**.
+Una entrada nueva sin Store sí necesita una carga inicial; si solo hay una
+caché parcial, el sensor de última sincronización puede quedar desconocido
+hasta que una actualización termine correctamente.
+
 El botón **Forzar resincronización completa** vuelve a solicitar a Datadis el
 histórico disponible para contratos, consumo y demanda máxima. Puede generar
 muchas consultas y recibir HTTP 429; no lo pulses repetidamente tras un 429.
