@@ -396,7 +396,10 @@ async def test_force_full_sync_preserves_snapshot_on_provider_error(
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
         ),
-        pytest.raises(HomeAssistantError, match="Unable to fully synchronize"),
+        pytest.raises(
+            HomeAssistantError,
+            match="Unable to fully synchronize.*Provider rate limit reached",
+        ),
     ):
         await hass.config_entries.async_add(entry)
         store = Store(
@@ -419,6 +422,8 @@ async def test_force_full_sync_preserves_snapshot_on_provider_error(
     stored_after = await store.async_load()
     assert stored_after is not None
     assert stored_after == stored_before
+    assert entry.runtime_data.last_update_success is True
+    assert entry.runtime_data.data is not None
     assert provider.consumption_ranges == [
         (date(2026, 1, 1), date(2026, 12, 14)),
         (date(2026, 1, 1), date(2026, 12, 14)),

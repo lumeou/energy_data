@@ -133,7 +133,9 @@ The **Force full synchronization** button requests the available history for
 contracts, consumption and maximum demand again. This can generate many
 requests and may receive HTTP 429; do not press it repeatedly after a 429.
 The cache and cursors are replaced only after all requests succeed; if any
-request fails, the complete previous state is kept. The integration does not
+request fails, the complete previous state is kept. If the full synchronization
+fails, entities keep showing the last valid cache and the button reports the
+error; this does not mean synchronization completed. The integration does not
 store raw responses.
 
 Only readings labelled as measured and with an unambiguous timestamp are
@@ -173,7 +175,9 @@ configured-tariff estimate or a comparison of arbitrary market offers.
 - **Rate limit / HTTP 429:** stop manual retries. Datadis's exact limits and
   cooldown are not confirmed; repeated requests may prolong the interruption.
   Successful resources are retained independently, but a rejected request
-  itself has no partial response to resume.
+  itself has no partial response to resume. If a 429 occurs during a full
+  synchronization, the last valid cache remains available and the button
+  reports the failure.
 - **Tariff coverage is partial:** confirm each configured sensor has the
   expected unit, `measurement` state class and hourly Recorder history for the
   period. The current sensor state is not a substitute for missing history.

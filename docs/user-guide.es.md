@@ -140,7 +140,9 @@ histórico disponible para contratos, consumo y demanda máxima. Puede generar
 muchas consultas y recibir HTTP 429; no lo pulses repetidamente tras un 429.
 La caché y los cursores solo se sustituyen cuando todas las consultas terminan
 correctamente; si falla alguna, se conserva el estado anterior completo. La
-integración no guarda respuestas crudas.
+integración no guarda respuestas crudas. Si falla la resincronización, las
+entidades siguen mostrando la última caché válida y el botón comunica el error;
+eso no significa que la resincronización se haya completado.
 
 Solo las lecturas marcadas como reales y con un instante inequívoco se
 importan en las estadísticas de largo plazo de datos medidos. Las lecturas
@@ -181,7 +183,9 @@ ofertas comerciales arbitrarias.
   y el tiempo de espera exactos de Datadis no están confirmados; repetir
   consultas puede prolongar el bloqueo. Los recursos obtenidos se guardan por
   separado, pero una petición rechazada no proporciona datos parciales que se
-  puedan reanudar.
+  puedan reanudar. Si el 429 ocurre durante una resincronización completa, se
+  conserva y sigue mostrando la última caché válida, y el botón informa del
+  fallo.
 - **Cobertura tarifaria parcial:** comprueba unidad, clase `measurement` e
   histórico horario de Recorder para cada sensor seleccionado. El estado
   actual no sustituye al histórico ausente.

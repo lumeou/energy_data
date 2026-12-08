@@ -31,6 +31,10 @@ reanudar la sincronización.
   sustituir cachés y cursores en una única persistencia solo después de que
   todas las consultas terminen correctamente; cualquier fallo conserva el
   estado anterior completo. No se reintenta automáticamente.
+- Si una resincronización completa falla y existe una instantánea local válida,
+  el coordinador mantiene esa instantánea disponible y el botón propaga el
+  fallo de la acción. La caché anterior no se presenta como una sincronización
+  completada.
 - Al completar una resincronización completa, reconstruir las estadísticas de
   Recorder desde el histórico reemplazado para retirar filas con timestamps
   antiguos.

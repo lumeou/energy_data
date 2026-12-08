@@ -163,10 +163,11 @@ respuestas crudas ni se ejecuta automáticamente.
 La frecuencia configurada es diaria. El inicio histórico observado se basa en
 la referencia de la API privada, no en un límite confirmado por Datadis. Un
 HTTP 429 se comunica como error; la integración no inventa un `Retry-After` ni
-trata una respuesta rechazada como sincronizada.
-El coordinador de Home Assistant registra solo la transición a error y la
-recuperación. El botón de sincronización comprueba el resultado del refresco y
-propaga el fallo como error de acción; los botones se serializan con
+trata una respuesta rechazada como sincronizada. Durante una resincronización
+completa fallida, si ya existe una instantánea válida, el coordinador conserva
+sus datos y las entidades siguen disponibles; el control propaga el fallo como
+error de acción. Los refrescos incrementales mantienen el tratamiento de error
+normal del coordinador. Los botones se serializan con
 `PARALLEL_UPDATES = 1`, mientras que los sensores coordinados declaran
 `PARALLEL_UPDATES = 0`.
 

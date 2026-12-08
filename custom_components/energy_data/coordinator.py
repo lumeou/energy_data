@@ -240,6 +240,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self._stored: dict[str, Any] | None = None
         self._use_cached_store_on_startup = False
         self._force_full_sync_requested = False
+        self._force_full_sync_error: str | None = None
         try:
             self.tariff_profiles = parse_configured_tariff_profiles(dict(entry.options))
         except ValueError as err:
@@ -279,14 +280,35 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
 
     async def async_force_full_sync_from_button(self) -> None:
         """Replace stored provider history with the provider's full available range."""
+        self._force_full_sync_error = None
         self._force_full_sync_requested = True
         try:
             await self.async_refresh()
             full_sync_completed = not self._force_full_sync_requested
         finally:
             self._force_full_sync_requested = False
-        if not full_sync_completed or not self.last_update_success:
-            raise HomeAssistantError("Unable to fully synchronize electricity data")
+        if (
+            self._force_full_sync_error is not None
+            or not full_sync_completed
+            or not self.last_update_success
+        ):
+            error = self._force_full_sync_error
+            suffix = f": {error}" if error else ""
+            raise HomeAssistantError(
+                f"Unable to fully synchronize electricity data{suffix}"
+            )
+
+    def _retain_cached_data_after_full_sync_failure(
+        self, force_full_sync: bool, error: str
+    ) -> EnergyData | None:
+        """Keep valid cached data available when an explicit full sync fails."""
+        if not force_full_sync or self.data is None:
+            return None
+        self._force_full_sync_error = error
+        _LOGGER.warning(
+            "Full history resynchronization failed; keeping the last successful data"
+        )
+        return self.data
 
     async def _async_setup(self) -> None:
         """Load the cached history before the first incremental update."""
@@ -374,13 +396,28 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         except EnergyDataProviderAuthenticationError as err:
             raise ConfigEntryAuthFailed from err
         except EnergyDataProviderRateLimitError as err:
+            cached_data = self._retain_cached_data_after_full_sync_failure(
+                force_full_sync, "Provider rate limit reached"
+            )
+            if cached_data is not None:
+                return cached_data
             raise UpdateFailed("Provider rate limit reached") from err
         except (
             EnergyDataProviderConnectionError,
             EnergyDataProviderInvalidResponseError,
         ) as err:
+            cached_data = self._retain_cached_data_after_full_sync_failure(
+                force_full_sync, "Unable to update electricity data"
+            )
+            if cached_data is not None:
+                return cached_data
             raise UpdateFailed("Unable to update electricity data") from err
         except EnergyDataProviderError as err:
+            cached_data = self._retain_cached_data_after_full_sync_failure(
+                force_full_sync, "Unable to update electricity data"
+            )
+            if cached_data is not None:
+                return cached_data
             raise UpdateFailed("Unable to update electricity data") from err
 
         merged_readings = self._load_consumption()
