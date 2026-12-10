@@ -173,14 +173,17 @@ normal del coordinador. Los botones se serializan con
 
 ### Estadísticas y cálculo
 
-Las lecturas medidas y con timestamp inequívoco se publican como estadísticas
-externas de consumo. Las estimadas no se mezclan en la serie medida. Las horas
-de inicio ambiguas o inexistentes se conservan en la historia local sin forzar
-su conversión en un instante. El timestamp, la fecha local y la hora local
-representan el mismo inicio de intervalo; la fecha/hora de Datadis se interpreta
-provisionalmente como inicio porque la documentación disponible no define el
-extremo del endpoint privado. Los costes horarios completos se publican como
-estadísticas acumulativas independientes por perfil tarifario. Al
+Las lecturas medidas, con timestamp inequívoco y con valor presente se publican
+como estadísticas externas independientes de consumo, exportación y
+autoconsumo. Los valores ausentes no se convierten en cero; las estimadas y las
+horas de inicio ambiguas o inexistentes se conservan en la historia local sin
+forzar una estadística. Sus IDs son estables por suministro:
+`energy_data:<supply_id>_consumption`, `_export` y `_self_consumption`. El
+timestamp, la fecha local y la hora local representan el mismo inicio de
+intervalo; la fecha/hora de Datadis se interpreta provisionalmente como inicio
+porque la documentación disponible no define el extremo del endpoint privado.
+Los costes horarios completos se publican como estadísticas acumulativas
+independientes por perfil tarifario. Al
 recalcular se limpia primero el intervalo correspondiente de Recorder para
 evitar conservar puntos obsoletos cuando cambian precios o configuración.
 

@@ -104,8 +104,18 @@ The integration creates sensors for available consumption, export, generation,
 self-consumption, maximum demand, data quality, synchronization time and
 monthly cost summaries. Tariff-cost sensors are exposed per profile and their
 names include the profile; additional profiles also get their own entities
-for each charge. Hourly cost statistics are also imported into Recorder for
-each profile when the day has complete coverage.
+for each charge. Recorder also receives hourly statistics for measured
+consumption, export and self-consumption when Datadis provides a value and the
+timestamp is unambiguous. Missing values are not converted to zero; estimated
+readings and unresolved times are excluded.
+
+These are external statistics, not the state history of the **Latest hourly
+consumption**, **Latest export** or **Latest self-consumption** sensors. Their
+IDs follow the format `energy_data:<supply_hash>_consumption`,
+`energy_data:<supply_hash>_export` and
+`energy_data:<supply_hash>_self_consumption`. Select those IDs in a
+**Statistics graph** card to plot hourly history. An ID may have no points if
+the provider did not return values for that measurement.
 
 The `energy_data.get_historical_costs` response action returns rows at hourly,
 daily or monthly granularity and can be used in an automation with a

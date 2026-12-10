@@ -166,7 +166,7 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
             new=history_query,
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
@@ -287,7 +287,7 @@ async def test_setup_registers_supply_entities_and_keeps_missing_values_unknown(
             new=AsyncMock(return_value={}),
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
@@ -358,7 +358,7 @@ async def test_button_actions_delegate_to_coordinator_after_opt_in(
             new=AsyncMock(return_value={}),
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"

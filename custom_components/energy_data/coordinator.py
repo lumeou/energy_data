@@ -77,6 +77,7 @@ from .models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from zoneinfo import ZoneInfo
 
     from homeassistant.config_entries import ConfigEntry
@@ -451,12 +452,12 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             stored = self._serialize(data)
             await self._store.async_save(stored)
             self._stored = stored
-        self._import_consumption_statistics(
-            data,
+        statistics_start = (
             date.min
             if force_full_sync or use_cached_store
-            else consumption_start,
+            else consumption_start
         )
+        self._import_reading_statistics(data, statistics_start)
         return data
 
     async def _async_cost_summaries(
@@ -1112,15 +1113,61 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             ],
         }
 
+    def _import_reading_statistics(self, data: EnergyData, start_date: date) -> None:
+        """Import measured consumption, export and self-consumption statistics."""
+        self._import_consumption_statistics(data, start_date)
+        self._import_export_statistics(data, start_date)
+        self._import_self_consumption_statistics(data, start_date)
+
     def _import_consumption_statistics(
         self, data: EnergyData, start_date: date
     ) -> None:
         """Import measured hourly consumption as external long-term statistics."""
-        statistic_id = f"{DOMAIN}:{self.supply_id}_consumption"
+        self._import_energy_statistics(
+            data,
+            start_date,
+            statistic_suffix="consumption",
+            statistic_name="imported energy",
+            value_getter=lambda item: item.consumption_kwh,
+        )
+
+    def _import_export_statistics(self, data: EnergyData, start_date: date) -> None:
+        """Import measured hourly exported energy as long-term statistics."""
+        self._import_energy_statistics(
+            data,
+            start_date,
+            statistic_suffix="export",
+            statistic_name="exported energy",
+            value_getter=lambda item: item.surplus_kwh,
+        )
+
+    def _import_self_consumption_statistics(
+        self, data: EnergyData, start_date: date
+    ) -> None:
+        """Import measured hourly self-consumption as long-term statistics."""
+        self._import_energy_statistics(
+            data,
+            start_date,
+            statistic_suffix="self_consumption",
+            statistic_name="self-consumed energy",
+            value_getter=lambda item: item.self_consumption_kwh,
+        )
+
+    def _import_energy_statistics(
+        self,
+        data: EnergyData,
+        start_date: date,
+        *,
+        statistic_suffix: str,
+        statistic_name: str,
+        value_getter: Callable[[ConsumptionReading], Decimal | None],
+    ) -> None:
+        """Import one measured hourly energy value as external statistics."""
+        statistic_id = f"{DOMAIN}:{self.supply_id}_{statistic_suffix}"
         metadata = StatisticMetaData(
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
-            name=f"{self.config_entry.title} imported energy",
+            name=f"{self.config_entry.title} {statistic_name}",
             source=DOMAIN,
             statistic_id=statistic_id,
             unit_class=EnergyConverter.UNIT_CLASS,
@@ -1138,32 +1185,34 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             start_time=start_time,
             end_time=end_time,
         )
-        measured = sorted(
-            (
-                item
-                for item in data.consumption
-                if item.is_real and item.timestamp is not None
-            ),
-            key=lambda item: (
-                item.timestamp.timestamp()
-                if item.timestamp is not None
+        measured: list[tuple[ConsumptionReading, Decimal]] = []
+        for item in data.consumption:
+            if not item.is_real or item.timestamp is None:
+                continue
+            value = value_getter(item)
+            if value is not None:
+                measured.append((item, value))
+        measured.sort(
+            key=lambda pair: (
+                pair[0].timestamp.timestamp()
+                if pair[0].timestamp is not None
                 else float("-inf")
-            ),
+            )
         )
         if not measured:
             return
 
         cumulative = Decimal(0)
         statistics: list[StatisticData] = []
-        for item in measured:
+        for item, value in measured:
             assert item.timestamp is not None
-            cumulative += item.consumption_kwh
+            cumulative += value
             if item.local_date < import_start:
                 continue
             statistics.append(
                 StatisticData(
                     start=item.timestamp.replace(minute=0, second=0, microsecond=0),
-                    state=float(item.consumption_kwh),
+                    state=float(value),
                     sum=float(cumulative),
                 )
             )
@@ -1190,7 +1239,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             tariff_profile_costs=tariff_profile_costs,
         )
         self.async_set_updated_data(data)
-        self._import_consumption_statistics(data, date.min)
+        self._import_reading_statistics(data, date.min)
 
     async def async_simulate_cnmc(self) -> None:
         """Request a PVPC estimate after explicit per-entry CNMC opt-in."""

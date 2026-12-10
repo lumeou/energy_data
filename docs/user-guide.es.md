@@ -108,8 +108,19 @@ La integración crea sensores para consumo, excedentes, generación,
 autoconsumo, demanda máxima, calidad de datos, hora de sincronización y
 resúmenes mensuales de costes. Los sensores de coste tarifario se exponen por
 perfil y su nombre incluye el perfil; los perfiles adicionales reciben
-entidades propias para cada cargo. También se importan en Recorder estadísticas
-horarias de coste para cada perfil cuando el día tiene cobertura completa.
+entidades propias para cada cargo. Recorder también recibe estadísticas
+horarias de consumo medido, exportación y autoconsumo cuando Datadis proporciona
+el valor y el instante es inequívoco. Un valor ausente no se convierte en cero;
+las lecturas estimadas o con tiempo irresoluble se excluyen.
+
+Estas series son estadísticas externas, no el historial de estados de los
+sensores «Último consumo horario», «Última exportación» o «Último
+autoconsumo». Sus IDs siguen el formato
+`energy_data:<hash_del_suministro>_consumption`,
+`energy_data:<hash_del_suministro>_export` y
+`energy_data:<hash_del_suministro>_self_consumption`. Selecciona esos IDs en
+una tarjeta **Statistics graph** para graficar el histórico horario. El ID
+puede no tener puntos si el proveedor no entregó valores para esa magnitud.
 
 La acción de respuesta `energy_data.get_historical_costs` devuelve filas para
 consultas horarias, diarias o mensuales y puede usarse desde una automatización

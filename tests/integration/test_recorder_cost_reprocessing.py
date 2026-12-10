@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -161,6 +162,26 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
             today.replace(day=1) + timedelta(days=day_offset), timezone
         )
     ]
+    readings = [
+        replace(
+            reading,
+            surplus_kwh=None if index == 0 else Decimal("0.1"),
+            self_consumption_kwh=None
+            if index == 1
+            else Decimal("0.2"),
+        )
+        for index, reading in enumerate(readings)
+    ]
+    expected_export_values = [
+        reading.surplus_kwh
+        for reading in readings
+        if reading.surplus_kwh is not None
+    ]
+    expected_self_consumption_values = [
+        reading.self_consumption_kwh
+        for reading in readings
+        if reading.self_consumption_kwh is not None
+    ]
     initial_cost = Decimal(len(readings)) * Decimal("0.10")
     updated_cost = Decimal(len(readings)) * Decimal("0.20")
     initial_market_cost = Decimal(len(readings)) * Decimal("0.30")
@@ -224,6 +245,10 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     )
     coordinator.async_set_updated_data(initial_data)
     consumption_statistic_id = f"{DOMAIN}:{coordinator.supply_id}_consumption"
+    export_statistic_id = f"{DOMAIN}:{coordinator.supply_id}_export"
+    self_consumption_statistic_id = (
+        f"{DOMAIN}:{coordinator.supply_id}_self_consumption"
+    )
     async_add_external_statistics(
         hass,
         StatisticMetaData(
@@ -275,10 +300,30 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
         hass, consumption_statistic_id
     )
     assert consumption_count == len(readings)
+    export_count, export_sum = await _read_imported_cost_statistics(
+        hass, export_statistic_id
+    )
+    self_count, self_sum = await _read_imported_cost_statistics(
+        hass, self_consumption_statistic_id
+    )
+    assert export_count == len(expected_export_values)
+    assert self_count == len(expected_self_consumption_values)
     if readings:
         assert consumption_sum == pytest.approx(float(len(readings)))
     else:
         assert consumption_sum is None
+    if expected_export_values:
+        assert export_sum == pytest.approx(
+            float(sum(expected_export_values, Decimal(0)))
+        )
+    else:
+        assert export_sum is None
+    if expected_self_consumption_values:
+        assert self_sum == pytest.approx(
+            float(sum(expected_self_consumption_values, Decimal(0)))
+        )
+    else:
+        assert self_sum is None
     if readings:
         assert default_sum == pytest.approx(float(initial_cost))
         assert market_sum == pytest.approx(float(initial_market_cost))
@@ -303,11 +348,31 @@ async def test_reprocess_reloads_recorder_prices_without_calling_provider(
     consumption_count, consumption_sum = await _read_imported_cost_statistics(
         hass, consumption_statistic_id
     )
+    export_count, export_sum = await _read_imported_cost_statistics(
+        hass, export_statistic_id
+    )
+    self_count, self_sum = await _read_imported_cost_statistics(
+        hass, self_consumption_statistic_id
+    )
     assert consumption_count == len(readings)
+    assert export_count == len(expected_export_values)
+    assert self_count == len(expected_self_consumption_values)
     if readings:
         assert consumption_sum == pytest.approx(float(len(readings)))
     else:
         assert consumption_sum is None
+    if expected_export_values:
+        assert export_sum == pytest.approx(
+            float(sum(expected_export_values, Decimal(0)))
+        )
+    else:
+        assert export_sum is None
+    if expected_self_consumption_values:
+        assert self_sum == pytest.approx(
+            float(sum(expected_self_consumption_values, Decimal(0)))
+        )
+    else:
+        assert self_sum is None
     if readings:
         assert default_sum == pytest.approx(float(updated_cost))
         assert market_sum == pytest.approx(float(updated_market_cost))

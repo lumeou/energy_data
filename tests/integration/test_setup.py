@@ -205,7 +205,7 @@ async def test_config_entry_reload_uses_store_until_requested_sync(
             new=AsyncMock(return_value={}),
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
@@ -245,7 +245,7 @@ async def test_config_entry_reload_uses_store_until_requested_sync(
             "custom_components.energy_data.coordinator.async_get_hourly_entity_values",
             new=AsyncMock(return_value={}),
         ),
-        patch.object(entry.runtime_data, "_import_consumption_statistics"),
+        patch.object(entry.runtime_data, "_import_reading_statistics"),
         patch.object(entry.runtime_data, "_import_tariff_cost_statistics"),
     ):
         await entry.runtime_data.async_refresh_from_button()
@@ -330,7 +330,7 @@ async def test_force_full_sync_replaces_history_from_provider_limit(
             new=AsyncMock(return_value={}),
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"
@@ -391,7 +391,7 @@ async def test_force_full_sync_preserves_snapshot_on_provider_error(
             new=AsyncMock(return_value={}),
         ),
         patch(
-            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_consumption_statistics"
+            "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_reading_statistics"
         ),
         patch(
             "custom_components.energy_data.coordinator.EnergyDataCoordinator._import_tariff_cost_statistics"

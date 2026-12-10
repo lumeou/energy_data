@@ -353,6 +353,82 @@ async def test_statistics_import_skips_unusable_and_out_of_overlap_readings(
     assert recorder.async_clear_statistics.call_count == 2
 
 
+async def test_export_and_self_consumption_statistics_require_present_measured_values(
+    hass: HomeAssistant,
+) -> None:
+    coordinator = _coordinator(hass)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    readings = (
+        ConsumptionReading(
+            timestamp=start,
+            local_date=date(2026, 1, 1),
+            local_time="01:00",
+            consumption_kwh=Decimal("1"),
+            measurement_quality="measured",
+            surplus_kwh=Decimal("0.3"),
+            self_consumption_kwh=Decimal("0.2"),
+        ),
+        ConsumptionReading(
+            timestamp=start + timedelta(hours=1),
+            local_date=date(2026, 1, 1),
+            local_time="02:00",
+            consumption_kwh=Decimal("1"),
+            measurement_quality="measured",
+            self_consumption_kwh=Decimal(0),
+        ),
+        ConsumptionReading(
+            timestamp=start + timedelta(hours=2),
+            local_date=date(2026, 1, 1),
+            local_time="03:00",
+            consumption_kwh=Decimal("1"),
+            measurement_quality="estimated",
+            surplus_kwh=Decimal("0.8"),
+            self_consumption_kwh=Decimal("0.8"),
+        ),
+        ConsumptionReading(
+            timestamp=None,
+            local_date=date(2026, 1, 1),
+            local_time=None,
+            consumption_kwh=Decimal("1"),
+            measurement_quality="measured",
+            surplus_kwh=Decimal("0.7"),
+            self_consumption_kwh=Decimal("0.7"),
+        ),
+    )
+    _set_data(coordinator, consumption=readings)
+    recorder = SimpleNamespace(async_clear_statistics=Mock())
+
+    with (
+        patch(
+            "custom_components.energy_data.coordinator.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.energy_data.coordinator.async_add_external_statistics"
+        ) as add_statistics,
+    ):
+        coordinator._import_reading_statistics(coordinator.data, date.min)
+
+    assert recorder.async_clear_statistics.call_count == 3
+    statistics_by_id = {
+        args[1]["statistic_id"]: args[2]
+        for args, _ in add_statistics.call_args_list
+    }
+    export_statistics = statistics_by_id[
+        f"{DOMAIN}:{coordinator.supply_id}_export"
+    ]
+    self_consumption_statistics = statistics_by_id[
+        f"{DOMAIN}:{coordinator.supply_id}_self_consumption"
+    ]
+    assert len(export_statistics) == 1
+    assert export_statistics[0]["state"] == pytest.approx(0.3)
+    assert export_statistics[0]["sum"] == pytest.approx(0.3)
+    assert len(self_consumption_statistics) == 2
+    assert self_consumption_statistics[0]["state"] == pytest.approx(0.2)
+    assert self_consumption_statistics[1]["state"] == 0
+    assert self_consumption_statistics[1]["sum"] == pytest.approx(0.2)
+
+
 async def test_tariff_statistics_imports_complete_hourly_costs_per_profile(
     hass: HomeAssistant,
 ) -> None:
