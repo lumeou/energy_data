@@ -176,7 +176,7 @@ class EnergyData:
             self.consumption,
             key=lambda item: (
                 item.local_date,
-                item.local_time,
+                item.local_time or "",
                 item.local_occurrence,
             ),
             default=None,
@@ -932,7 +932,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             key=lambda item: (
                 item.timestamp.timestamp() if item.timestamp else float("inf"),
                 item.local_date,
-                item.local_time,
+                item.local_time or "",
             ),
         )
 

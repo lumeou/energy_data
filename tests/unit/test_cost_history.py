@@ -189,6 +189,43 @@ def test_unresolved_latest_reading_does_not_invent_an_hourly_cost() -> None:
     assert summary.uncovered_hours > 0
 
 
+def test_unresolved_and_resolved_readings_can_be_ordered_on_same_day() -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    day = date(2026, 12, 1)
+    unresolved = ConsumptionReading(
+        timestamp=None,
+        local_date=day,
+        local_time=None,
+        consumption_kwh=Decimal("1"),
+        measurement_quality="measured",
+    )
+    resolved = ConsumptionReading(
+        timestamp=datetime(2026, 12, 1, 0, tzinfo=UTC),
+        local_date=day,
+        local_time="01:00",
+        consumption_kwh=Decimal("2"),
+        measurement_quality="measured",
+    )
+
+    energy = calculate_energy_cost_summary(
+        [unresolved, resolved],
+        {int(resolved.timestamp.timestamp()): Decimal("0.10")},
+        date(2026, 12, 2),
+        timezone,
+        configured=True,
+    )
+    tariff = calculate_tariff_cost_summary(
+        [unresolved, resolved],
+        {},
+        date(2026, 12, 2),
+        timezone,
+        configured_entities={},
+    )
+
+    assert energy.latest_hour_eur == Decimal("0.20")
+    assert tariff.coverage_state == "unconfigured"
+
+
 async def test_hourly_price_reader_uses_recorder_executor_and_mean_statistics() -> None:
     timestamp = datetime(2026, 12, 1, tzinfo=UTC)
     reading = ConsumptionReading(

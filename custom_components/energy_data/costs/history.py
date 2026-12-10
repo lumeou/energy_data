@@ -225,7 +225,7 @@ def calculate_energy_cost_summary(
         readings,
         key=lambda item: (
             item.local_date,
-            item.local_time,
+            item.local_time or "",
             item.local_occurrence,
         ),
         default=None,
@@ -620,7 +620,7 @@ def calculate_tariff_cost_summary(
         readings,
         key=lambda item: (
             item.local_date,
-            item.local_time,
+            item.local_time or "",
             item.local_occurrence,
         ),
         default=None,
