@@ -67,16 +67,10 @@
       },
       "cnmc": {
         "title": "Configurar simulación CNMC",
-        "description": "Esta opción es independiente de los perfiles de tarifa. El botón recalcula estimaciones mensuales PVPC para los periodos con consumo medido completo. El envío a CNMC sigue requiriendo habilitar esta opción. Si incluyes autoconsumo, indica la potencia FV y la fecha de instalación; los valores horarios de autoconsumo de Datadis pueden ser incorrectos.",
+        "description": "Esta opción es independiente de los perfiles de tarifa. El botón recalcula estimaciones mensuales PVPC para los periodos con consumo medido completo. La transferencia requiere habilitar la opción y pulsar el botón. No se envían lecturas de autoconsumo ni excedentes porque la semántica de esos campos de la ruta CNMC no está verificada.",
         "data": {
           "cnmc_enabled": "Habilitar simulación PVPC de CNMC (envío externo de datos)",
-          "cnmc_postal_code": "Código postal para la estimación CNMC",
-          "cnmc_autoconsumption": "Incluir autoconsumo horario de Datadis",
-          "cnmc_pv_power_kw": "Potencia generable FV instalada (kW)",
-          "cnmc_pv_installation_date": "Fecha de instalación FV (AAAA-MM-DD)"
-        },
-        "data_description": {
-          "cnmc_autoconsumption": "Los valores de autoconsumo de Datadis observados hasta ahora coinciden con la energía vertida; las estimaciones que los incluyan pueden ser inexactas."
+          "cnmc_postal_code": "Código postal para la estimación CNMC"
         }
       },
       "tariff_profiles": {
@@ -194,9 +188,6 @@
       "duplicate_tariff_profile_name": "Cada perfil de tarifa debe tener un nombre único.",
       "invalid_tariff_profile": "El perfil de tarifa seleccionado ya no está disponible.",
       "invalid_cnmc_enabled": "Indica si quieres habilitar la simulación CNMC.",
-      "invalid_cnmc_autoconsumption": "Indica si quieres incluir autoconsumo.",
-      "invalid_cnmc_pv_power": "Introduce una potencia FV finita mayor que cero.",
-      "invalid_cnmc_installation_date": "Introduce una fecha válida en formato AAAA-MM-DD que no sea futura.",
       "invalid_extra_charge_name": "Introduce un nombre de cargo de hasta 64 caracteres.",
       "duplicate_extra_charge_name": "Cada cargo adicional debe tener un nombre único.",
       "invalid_extra_charge_basis": "Selecciona una base de cálculo válida.",

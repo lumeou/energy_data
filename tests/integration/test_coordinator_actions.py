@@ -27,14 +27,9 @@ from custom_components.energy_data.const import (
     CONF_POINT_TYPE,
     CONF_USERNAME,
     DOMAIN,
-    LEGACY_OPT_POWER_PRICE_P1_ENTITY,
-    LEGACY_OPT_POWER_PRICE_P2_ENTITY,
     OPT_ADDITIONAL_CHARGES,
-    OPT_CNMC_AUTOCONSUMPTION,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
-    OPT_CNMC_PV_INSTALLATION_DATE,
-    OPT_CNMC_PV_POWER_KW,
     OPT_ENERGY_PRICE_ENTITY,
     OPT_TARIFF_PROFILES,
 )
@@ -287,65 +282,6 @@ async def test_cnmc_provider_errors_are_mapped_to_update_failures(
         await coordinator.async_simulate_cnmc()
 
 
-async def test_cnmc_requires_valid_manual_autoconsumption_settings(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _freeze_datetime(monkeypatch, month=12)
-    client = SimpleNamespace(async_calculate_bill=AsyncMock())
-    coordinator = _coordinator(
-        hass,
-        options={
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "28013",
-            OPT_CNMC_AUTOCONSUMPTION: True,
-        },
-        client=client,
-    )
-    _set_data(
-        coordinator,
-        consumption=_monthly_readings(date(2026, 11, 1), date(2026, 11, 30)),
-    )
-
-    with pytest.raises(
-        UpdateFailed,
-        match=(
-            "CNMC autoconsumption requires valid PV power and installation date"
-        ),
-    ):
-        await coordinator.async_simulate_cnmc()
-
-    client.async_calculate_bill.assert_not_awaited()
-
-
-async def test_cnmc_rejects_future_pv_installation_date(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _freeze_datetime(monkeypatch, month=12)
-    client = SimpleNamespace(async_calculate_bill=AsyncMock())
-    coordinator = _coordinator(
-        hass,
-        options={
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "28013",
-            OPT_CNMC_AUTOCONSUMPTION: True,
-            OPT_CNMC_PV_POWER_KW: "5.2",
-            OPT_CNMC_PV_INSTALLATION_DATE: "2027-01-01",
-        },
-        client=client,
-    )
-    _set_data(
-        coordinator,
-        consumption=_monthly_readings(date(2026, 11, 1), date(2026, 11, 30)),
-    )
-
-    with pytest.raises(UpdateFailed, match="cannot be in the future"):
-        await coordinator.async_simulate_cnmc()
-
-    client.async_calculate_bill.assert_not_awaited()
-
-
 async def test_cnmc_skips_months_without_complete_measured_history(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -409,6 +345,7 @@ async def test_cnmc_skips_month_when_contract_does_not_cover_full_month(
 async def test_cnmc_success_stores_the_estimate_and_selected_inputs(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     _freeze_datetime(monkeypatch, month=12)
     client = SimpleNamespace(async_calculate_bill=AsyncMock(return_value=_ESTIMATE))
@@ -434,6 +371,9 @@ async def test_cnmc_success_stores_the_estimate_and_selected_inputs(
         patch(
             "custom_components.energy_data.coordinator.async_add_external_statistics"
         ) as add_statistics,
+        caplog.at_level(
+            logging.INFO, logger="custom_components.energy_data.coordinator"
+        ),
     ):
         await coordinator.async_simulate_cnmc()
 
@@ -444,8 +384,6 @@ async def test_cnmc_success_stores_the_estimate_and_selected_inputs(
         date(2026, 11, 1),
         date(2026, 11, 30),
         (Decimal("4.6"), Decimal("4.6")),
-        autoconsumption=False,
-        autoconsumption_power_kw=None,
     )
     assert coordinator.data is not None
     assert coordinator.data.cnmc_estimate == _ESTIMATE
@@ -454,75 +392,9 @@ async def test_cnmc_success_stores_the_estimate_and_selected_inputs(
     add_statistics.assert_called_once()
     assert add_statistics.call_args.args[1]["statistic_id"].endswith("_cnmc_pvpc_total")
     assert add_statistics.call_args.args[2][0]["state"] == 12.34
-
-
-async def test_cnmc_autoconsumption_uses_manual_power_and_datadis_values(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _freeze_datetime(monkeypatch, month=12)
-    client = SimpleNamespace(async_calculate_bill=AsyncMock(return_value=_ESTIMATE))
-    coordinator = _coordinator(
-        hass,
-        options={
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "28013",
-            OPT_CNMC_AUTOCONSUMPTION: True,
-            OPT_CNMC_PV_POWER_KW: "5.2",
-            OPT_CNMC_PV_INSTALLATION_DATE: "2020-01-01",
-        },
-        client=client,
-    )
-    _set_data(
-        coordinator,
-        consumption=_monthly_readings(
-            date(2026, 11, 1), date(2026, 11, 30), self_consumption=True
-        ),
-    )
-
-    with (
-        patch(
-            "custom_components.energy_data.coordinator.get_instance",
-            return_value=SimpleNamespace(async_clear_statistics=Mock()),
-        ),
-        patch(
-            "custom_components.energy_data.coordinator.async_add_external_statistics"
-        ),
-    ):
-        await coordinator.async_simulate_cnmc()
-
-    assert client.async_calculate_bill.await_args.kwargs == {
-        "autoconsumption": True,
-        "autoconsumption_power_kw": Decimal("5.2"),
-    }
-
-
-async def test_cnmc_autoconsumption_skips_month_with_missing_self_consumption(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _freeze_datetime(monkeypatch, month=12)
-    client = SimpleNamespace(async_calculate_bill=AsyncMock(return_value=_ESTIMATE))
-    coordinator = _coordinator(
-        hass,
-        options={
-            OPT_CNMC_ENABLED: True,
-            OPT_CNMC_POSTAL_CODE: "28013",
-            OPT_CNMC_AUTOCONSUMPTION: True,
-            OPT_CNMC_PV_POWER_KW: "5.2",
-            OPT_CNMC_PV_INSTALLATION_DATE: "2020-01-01",
-        },
-        client=client,
-    )
-    _set_data(
-        coordinator,
-        consumption=_monthly_readings(date(2026, 11, 1), date(2026, 11, 30)),
-    )
-
-    with pytest.raises(UpdateFailed, match="complete measured calendar month"):
-        await coordinator.async_simulate_cnmc()
-
-    client.async_calculate_bill.assert_not_awaited()
+    assert (
+        "CNMC simulation completed: 1 monthly estimates"
+    ) in caplog.text
 
 
 async def test_cnmc_failure_preserves_previous_monthly_estimates(
@@ -568,7 +440,7 @@ async def test_cnmc_failure_preserves_previous_monthly_estimates(
     assert coordinator._stored == prior_store
 
 
-async def test_cnmc_recalculates_each_complete_month_as_a_separate_statistic(
+async def test_cnmc_calculates_months_without_datadis_self_consumption(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -601,17 +473,12 @@ async def test_cnmc_recalculates_each_complete_month_as_a_separate_statistic(
         options={
             OPT_CNMC_ENABLED: True,
             OPT_CNMC_POSTAL_CODE: "28013",
-            OPT_CNMC_AUTOCONSUMPTION: True,
-            OPT_CNMC_PV_POWER_KW: "3.6",
-            OPT_CNMC_PV_INSTALLATION_DATE: "2026-02-01",
         },
         client=client,
     )
     _set_data(
         coordinator,
-        consumption=_monthly_readings(
-            date(2026, 1, 1), date(2026, 2, 28), self_consumption=True
-        ),
+        consumption=_monthly_readings(date(2026, 1, 1), date(2026, 2, 28)),
     )
     with (
         patch(
@@ -629,14 +496,10 @@ async def test_cnmc_recalculates_each_complete_month_as_a_separate_statistic(
         (date(2026, 1, 1), date(2026, 1, 31)),
         (date(2026, 2, 1), date(2026, 2, 28)),
     ]
-    assert [
-        call.kwargs["autoconsumption"]
-        for call in client.async_calculate_bill.await_args_list
-    ] == [False, True]
-    assert [
-        call.kwargs["autoconsumption_power_kw"]
-        for call in client.async_calculate_bill.await_args_list
-    ] == [None, Decimal("3.6")]
+    assert [call.kwargs for call in client.async_calculate_bill.await_args_list] == [
+        {},
+        {},
+    ]
     assert coordinator.data is not None
     assert coordinator.data.cnmc_estimates == (
         january_estimate,
@@ -654,23 +517,9 @@ async def test_reprocessing_requires_loaded_history(hass: HomeAssistant) -> None
         await coordinator.async_reprocess_statistics()
 
 
-async def test_invalid_store_and_legacy_tariff_options_are_reported(
-    hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+async def test_invalid_store_is_reported(hass: HomeAssistant) -> None:
     with pytest.raises(ConfigEntryError, match="additional tariff charges"):
         _coordinator(hass, options={OPT_ADDITIONAL_CHARGES: 42})
-
-    legacy_options = {
-        LEGACY_OPT_POWER_PRICE_P1_ENTITY: "sensor.legacy_power_p1",
-        LEGACY_OPT_POWER_PRICE_P2_ENTITY: "sensor.legacy_power_p2",
-    }
-    with caplog.at_level(
-        logging.WARNING, logger="custom_components.energy_data.coordinator"
-    ):
-        _coordinator(hass, options=legacy_options)
-
-    assert "Period-specific power rate options are no longer supported." in caplog.text
 
 
 async def test_setup_rejects_non_object_persisted_history(hass: HomeAssistant) -> None:

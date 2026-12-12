@@ -164,8 +164,10 @@ acción explícita siguen siendo restricciones del MVP. Véase
   ejemplos conocidos y se describen como estimaciones, no como una factura
   reconstruida.
 - [ ] La simulación CNMC funciona con pruebas controladas autorizadas para
-  meses históricos y autoconsumo, su contrato y límites están suficientemente
-  documentados, y ninguna llamada ocurre sin opt-in y acción del usuario.
+  meses históricos de consumo medido, su contrato y límites están
+  suficientemente documentados, y ninguna llamada ocurre sin opt-in y acción
+  del usuario. Autoconsumo y exportación siguen fuera de la petición hasta
+  confirmar sus campos y semántica.
 - [ ] Ruff, mypy y pruebas automatizadas pasan; CI no realiza tráfico real.
 - [ ] Guías de usuario en español e inglés, arquitectura, guía de desarrollo,
   ADRs y compatibilidad reflejan el comportamiento real.
@@ -190,7 +192,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | DAT-01 | En curso | Terminar verificación real de cliente y normalización con una muestra controlada por distribuidora; actualmente solo una parte del flujo ha sido probada en vivo. |
 | DAT-02 | Hecho | Persistir contratos, consumo y demanda máxima de forma independiente, con cursor por recurso, solapamiento de corrección de tres días e idempotencia; cobertura offline de fallos 429. |
 | DAT-03 | Pendiente | Verificar el backfill completo y multimensual después de conocer la ventana y los límites reales. El solapamiento de tres días no evita volver a solicitar un mes completo cuando la API tiene granularidad mensual. |
-| DAT-04 | En curso | Completar el inventario de señales útiles (consumo, excedentes, generación, autoconsumo, demanda máxima y contrato), documentar su disponibilidad y calidad, y habilitar solo las señales normalizadas con evidencia suficiente. La potencia FV y su fecha se configuran manualmente mientras no haya una fuente externa confirmada. |
+| DAT-04 | En curso | Completar el inventario de señales útiles (consumo, excedentes, generación, autoconsumo, demanda máxima y contrato), documentar su disponibilidad y calidad, y habilitar solo las señales normalizadas con evidencia suficiente. Los datos de autoconsumo se conservan como observación de Datadis, pero no se usan en CNMC mientras su semántica y la del endpoint no estén confirmadas. |
 | DAT-05 | Pendiente | Revisar el manejo de MFA y los escenarios de expiración/reauth con evidencia real; asegurar que los errores se muestran sin exponer secretos. |
 
 ### 2. Economía y estimaciones tarifarias
@@ -225,7 +227,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | EXT-01 | En curso | Validar con Datadis autenticación, selección de suministro, endpoints y datos de contratos/consumo/potencia; registrar solo resultados saneados y no presentar la API privada como contrato oficial. Una comparación web/API confirma etiquetas de fin en una muestra: el adaptador las normaliza a inicio y conserva `source_date/source_time`. Verificar otras distribuidoras y evaluar las estadísticas de Recorder que, si existen, se importaron antes de esta corrección. |
 | EXT-02 | En espera | Confirmar ventana histórica y comportamiento de consulta multimensual con una petición permitida; anotar el límite observado, sin repetir llamadas durante un rate limit. |
 | EXT-03 | Pendiente | Confirmar términos de uso, MFA/reauth, cadencia de publicación y límites de consulta directamente con fuentes autorizadas. |
-| EXT-04 | En curso | La simulación controlada de julio con export corregido v3 completó carga y cálculo CNMC, sin reconsultar Datadis. El código recalcula meses naturales cerrados con curva medida completa y un contrato fechado único que cubra el mes, guarda estimaciones mensuales y publica una estadística Recorder distinta de `_tariff_cost`. El autoconsumo es opt-in y se configura manualmente con potencia FV y fecha de instalación; desde esa fecha se requieren lecturas horarias de autoconsumo completas. Los valores observados coincidían con la exportación, así que las estimaciones pueden ser inexactas. La semántica de etiquetas se contrastó con una muestra web/API de agosto y el mapeo parser→CSV tiene regresión offline. `--inspect-sanitized` audita esquema, mapeo y cobertura de exports v3 sin red e informa la aptitud CNMC sin transmitir. Siguen sin validarse otros períodos, autoconsumo, días DST, límites/retención y paridad con una factura conocida. |
+| EXT-04 | En curso | La simulación controlada de julio con export corregido v3 completó carga y cálculo CNMC, sin reconsultar Datadis. El código recalcula meses naturales cerrados con curva medida completa y un contrato fechado único que cubra el mes, guarda estimaciones mensuales y publica una estadística Recorder distinta de `_tariff_cost`. La integración ya no permite autoconsumo configurable ni envía datos de autoconsumo o excedentes: los parámetros solares observados permanecen desactivados/cero hasta confirmar la semántica de la ruta CNMC y la calidad de las lecturas. La semántica de etiquetas se contrastó con una muestra web/API de agosto y el mapeo parser→CSV tiene regresión offline. `--inspect-sanitized` audita esquema, mapeo y cobertura de exports v3 sin red e informa la aptitud CNMC sin transmitir. Siguen sin validarse otros períodos, autoconsumo, exportación, días DST, límites/retención y paridad con una factura conocida. |
 | EXT-05 | Pendiente | Reunir fixtures reales saneados de respuestas representativas por distribuidora y completar la matriz de campos/unidades; no incorporar CUPS, credenciales ni datos de cuenta. |
 
 ### 5. Distribución y mantenimiento

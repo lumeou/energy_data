@@ -261,7 +261,6 @@ def calculate_tariff_cost_summary(
     *,
     configured_entities: Mapping[str, str],
     additional_charges: tuple[ConfiguredAdditionalCharge, ...] = (),
-    legacy_power_rates_configured: bool = False,
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> TariffCostSummary:
@@ -316,7 +315,6 @@ def calculate_tariff_cost_summary(
     if (
         not configured_entities
         and not additional_charges
-        and not legacy_power_rates_configured
     ):
         return TariffCostSummary(
             latest_hour_eur=None,
@@ -344,7 +342,7 @@ def calculate_tariff_cost_summary(
     required_components: set[CostComponent] = set()
     if "energy_price" in configured_entities:
         required_components.add(CostComponent.ENERGY)
-    if "power_charge" in configured_entities or legacy_power_rates_configured:
+    if "power_charge" in configured_entities:
         required_components.add(CostComponent.POWER)
     if "meter_rent" in configured_entities:
         required_components.add(CostComponent.FIXED)

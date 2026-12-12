@@ -58,7 +58,6 @@ def calculate_tariff_cost_history(
     *,
     configured_entities: Mapping[str, str],
     additional_charges: tuple[ConfiguredAdditionalCharge, ...] = (),
-    legacy_power_rates_configured: bool = False,
     granularity: HistoryGranularity,
     start_date: date,
     end_date: date,
@@ -91,7 +90,6 @@ def calculate_tariff_cost_history(
             timezone,
             configured_entities=configured_entities,
             additional_charges=additional_charges,
-            legacy_power_rates_configured=legacy_power_rates_configured,
             period_start=period_start,
             period_end=period_end,
         )

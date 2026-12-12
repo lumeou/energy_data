@@ -62,9 +62,6 @@ periodos de cada tarifa.
 - Las entidades de potencia contratada de Datadis pueden seguir usándose para
   otros sensores y para la simulación PVPC de CNMC, pero no para calcular la
   tarifa de mercado libre.
-- Las opciones antiguas de precio de potencia P1/P2 no se aplican. El usuario
-  debe configurar un sensor con el coste diario total; hasta entonces, la
-  cobertura de tarifa se mantiene parcial.
 - Las entidades de mercado libre requieren estadísticas horarias de Recorder.
   Los helpers sin estadísticas necesitan un sensor compatible con `measurement`
   que conserve histórico.

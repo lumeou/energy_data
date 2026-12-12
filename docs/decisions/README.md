@@ -60,7 +60,7 @@ o la hoja de ruta.
 | ADR | Estado | Decisión |
 |---|---|---|
 | [ADR-INT-01](ADR-INT-01-datadis-private-api.md) | Aceptada para implementación experimental; validación parcial | Aislar el cliente Datadis privado detrás del adaptador. |
-| [ADR-INT-02](ADR-INT-02-cnmc-opt-in.md) | Aceptada para implementación experimental; servicio sin validar en vivo | Simulación CNMC opt-in por suministro, solo mediante acción explícita. |
+| [ADR-INT-02](ADR-INT-02-cnmc-opt-in.md) | Aceptada para implementación experimental; contrato del servicio sin validar | Simulación PVPC CNMC opt-in y explícita; autoconsumo y exportación no se envían. |
 | [ADR-INT-03](ADR-INT-03-esios-through-home-assistant.md) | Aceptada | Consumir sensores ESIOS/PVPC a través de Home Assistant cuando se configure; sin cliente ESIOS propio. |
 
 ### Home Assistant y compatibilidad

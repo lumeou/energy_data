@@ -42,14 +42,9 @@ from .api.provider import (
 )
 from .const import (
     DOMAIN,
-    LEGACY_OPT_POWER_PRICE_P1_ENTITY,
-    LEGACY_OPT_POWER_PRICE_P2_ENTITY,
     OPT_ADDITIONAL_CHARGES,
-    OPT_CNMC_AUTOCONSUMPTION,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
-    OPT_CNMC_PV_INSTALLATION_DATE,
-    OPT_CNMC_PV_POWER_KW,
     STORE_VERSION,
     SYNC_OVERLAP,
     UPDATE_INTERVAL,
@@ -274,20 +269,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     "Saved additional tariff charges are invalid"
                 ) from charges_err
             raise ConfigEntryError("Saved tariff profile options are invalid") from err
-        self._legacy_power_rates_configured = any(
-            entry.options.get(option)
-            for option in (
-                LEGACY_OPT_POWER_PRICE_P1_ENTITY,
-                LEGACY_OPT_POWER_PRICE_P2_ENTITY,
-            )
-        )
-        if self._legacy_power_rates_configured:
-            _LOGGER.warning(
-                "Period-specific power rate options are no longer supported. "
-                "Configure a sensor with the total daily power charge; tariff "
-                "coverage will remain partial until then."
-            )
-
     @property
     def cnmc_enabled(self) -> bool:
         """Return whether the user explicitly enabled CNMC data sharing."""
@@ -525,11 +506,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 self.timezone,
                 configured_entities=entities_by_profile[profile.profile_id],
                 additional_charges=profile.additional_charges,
-                legacy_power_rates_configured=(
-                    self._legacy_power_rates_configured
-                    if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
-                    else False
-                ),
             )
             if statistics_start is not None and readings:
                 history = calculate_tariff_cost_history(
@@ -538,11 +514,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     self.timezone,
                     configured_entities=entities_by_profile[profile.profile_id],
                     additional_charges=profile.additional_charges,
-                    legacy_power_rates_configured=(
-                        self._legacy_power_rates_configured
-                        if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
-                        else False
-                    ),
                     granularity="monthly",
                     start_date=min(item.local_date for item in readings),
                     end_date=max(item.local_date for item in readings),
@@ -640,11 +611,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                     self.timezone,
                     configured_entities=entities_by_profile[profile.profile_id],
                     additional_charges=profile.additional_charges,
-                    legacy_power_rates_configured=(
-                        self._legacy_power_rates_configured
-                        if profile.profile_id == DEFAULT_TARIFF_PROFILE_ID
-                        else False
-                    ),
                     granularity=granularity,
                     start_date=resolved_start,
                     end_date=resolved_end,
@@ -1350,52 +1316,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 "CNMC simulation requires postal code and two power periods"
             )
 
-        autoconsumption_enabled = self.config_entry.options.get(
-            OPT_CNMC_AUTOCONSUMPTION, False
-        )
-        if type(autoconsumption_enabled) is not bool:
-            raise UpdateFailed(
-                "CNMC autoconsumption setting is invalid"
-            )
-        autoconsumption_power: Decimal | None = None
-        autoconsumption_start: date | None = None
-        if autoconsumption_enabled:
-            raw_power = self.config_entry.options.get(OPT_CNMC_PV_POWER_KW)
-            raw_start = self.config_entry.options.get(
-                OPT_CNMC_PV_INSTALLATION_DATE
-            )
-            try:
-                autoconsumption_power = Decimal(str(raw_power))
-            except (InvalidOperation, ValueError):
-                raise UpdateFailed(
-                    "CNMC autoconsumption requires valid PV power and "
-                    "installation date"
-                ) from None
-            if (
-                not autoconsumption_power.is_finite()
-                or autoconsumption_power <= 0
-                or not isinstance(raw_start, str)
-            ):
-                raise UpdateFailed(
-                    "CNMC autoconsumption requires valid PV power and "
-                    "installation date"
-                )
-            try:
-                autoconsumption_start = date.fromisoformat(raw_start)
-            except ValueError:
-                raise UpdateFailed(
-                    "CNMC autoconsumption requires valid PV power and "
-                    "installation date"
-                ) from None
-            if autoconsumption_start.isoformat() != raw_start:
-                raise UpdateFailed(
-                    "CNMC autoconsumption requires valid PV power and "
-                    "installation date"
-                )
-
         today = datetime.now(self.timezone).date()
-        if autoconsumption_start is not None and autoconsumption_start > today:
-            raise UpdateFailed("CNMC PV installation date cannot be in the future")
         last_date = today.replace(day=1) - timedelta(days=1)
         readings = list(self.data.consumption)
         if not readings:
@@ -1413,17 +1334,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 period_contract = _cnmc_contract_for_period(
                     contracts, month_start, month_end
                 )
-                installation_transition = (
-                    autoconsumption_start is not None
-                    and month_start < autoconsumption_start <= month_end
-                )
-                period_autoconsumption = (
-                    autoconsumption_enabled
-                    and autoconsumption_start is not None
-                    and month_start >= autoconsumption_start
-                )
                 try:
-                    if period_contract is None or installation_transition:
+                    if period_contract is None:
                         estimate = None
                     else:
                         build_consumption_csv(
@@ -1433,23 +1345,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                             month_end,
                             self.timezone,
                         )
-                    month_readings = [
-                        item
-                        for item in readings
-                        if month_start <= item.local_date <= month_end
-                    ]
-                    has_complete_autoconsumption = (
-                        not period_autoconsumption
-                        or not any(
-                            item.self_consumption_kwh is None
-                            for item in month_readings
-                        )
-                    )
-                    if (
-                        period_contract is not None
-                        and not installation_transition
-                        and has_complete_autoconsumption
-                    ):
                         estimate = await self.cnmc_client.async_calculate_bill(
                             self.supply.cups,
                             postal_code,
@@ -1460,15 +1355,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                                 period_contract.contracted_power_kw[0],
                                 period_contract.contracted_power_kw[1],
                             ),
-                            autoconsumption=period_autoconsumption,
-                            autoconsumption_power_kw=(
-                                autoconsumption_power
-                                if period_autoconsumption
-                                else None
-                            ),
                         )
-                    else:
-                        estimate = None
                 except CNMCIncompleteConsumption:
                     estimate = None
                 else:
@@ -1493,6 +1380,10 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         self._stored = stored
         self.async_set_updated_data(data)
         self._import_cnmc_statistics(data.cnmc_estimates)
+        _LOGGER.info(
+            "CNMC simulation completed: %d monthly estimates",
+            len(estimates),
+        )
 
     def _import_cnmc_statistics(self, estimates: tuple[CNMCBillEstimate, ...]) -> None:
         """Import monthly PVPC bill totals as a separate Recorder statistic."""

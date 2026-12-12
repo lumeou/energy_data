@@ -184,17 +184,21 @@ dentro del mes. No calcula el mes en curso ni completa huecos con ceros. El
 sensor CNMC muestra el resultado del último mes calculado y Recorder mantiene
 una estadística PVPC mensual independiente de `_tariff_cost`, con sufijo
 `_cnmc_pvpc_total`. Al volver a pulsar el botón se recalculan y reemplazan los
-meses anteriores.
+meses anteriores. Tras una ejecución correcta, el registro INFO del coordinador
+indica cuántos meses se calcularon; no incluye importes ni datos de consumo.
+Home Assistant oculta INFO por defecto:
+para verlo, usa `logger.set_level` con
+`custom_components.energy_data.coordinator: info`.
 
-El autoconsumo está desactivado por defecto. Si lo activas en las opciones,
-introduce la potencia FV instalada y la fecha de instalación (`AAAA-MM-DD`).
-La integración aplica esos datos a los meses completos desde esa fecha; si cae
-a mitad de mes, omite ese mes y empieza el siguiente. La potencia y la fecha
-no se recuperan automáticamente de Datadis y deben configurarse manualmente.
-Los valores horarios de autoconsumo de Datadis observados hasta ahora
-coinciden con la energía vertida; configurar potencia y fecha no corrige esa
-discrepancia, así que los resultados con autoconsumo pueden ser inexactos. Si
-falta alguna lectura horaria de autoconsumo, se omite ese mes.
+La petición usa la curva horaria de consumo medido y envía el autoconsumo como
+desactivado, con energía y potencia de autoconsumo a cero. No se envían las
+lecturas `selfConsumptionEnergyKWh` ni la energía exportada: la semántica de
+los campos solares de esta ruta CNMC no está verificada y los valores de
+autoconsumo de Datadis observados hasta ahora coinciden con la energía vertida.
+El dato y la estadística de Datadis siguen disponibles, pero no se usan en esta
+simulación. El resultado PVPC no incluye compensación de excedentes ni compara
+ofertas libres; configura los sensores tarifarios correspondientes para una
+estimación independiente de tu tarifa.
 
 No habilites esta función si no aceptas esa transferencia. El contrato del
 servicio, el significado de los resultados y su política de retención no se
@@ -219,9 +223,7 @@ cada mes completo disponible; no se ejecuta durante la sincronización normal.
   actual no sustituye al histórico ausente.
 - **Botón CNMC no disponible:** habilita CNMC en las opciones de esa entrada.
   La acción necesita al menos un mes natural cerrado con curva medida horaria
-  completa y un contrato fechado que cubra el mes entero. Si el autoconsumo
-  está detectado para ese periodo, también hacen falta valores horarios de
-  autoconsumo para todas las lecturas del mes.
+  completa y un contrato fechado que cubra el mes entero.
 - **Falta un instante:** la etiqueta de origen puede ser ambigua. Energy Data
   no adivina la hora; esto puede reducir las estadísticas o impedir CNMC.
 

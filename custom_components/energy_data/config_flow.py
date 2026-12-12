@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -38,14 +37,9 @@ from .const import (
     CONF_POINT_TYPE,
     CONF_USERNAME,
     DOMAIN,
-    LEGACY_OPT_POWER_PRICE_P1_ENTITY,
-    LEGACY_OPT_POWER_PRICE_P2_ENTITY,
     OPT_ADDITIONAL_CHARGES,
-    OPT_CNMC_AUTOCONSUMPTION,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
-    OPT_CNMC_PV_INSTALLATION_DATE,
-    OPT_CNMC_PV_POWER_KW,
     OPT_ELECTRICITY_TAX_ENTITY,
     OPT_ENERGY_PRICE_ENTITY,
     OPT_EXPORT_COMPENSATION_ENTITY,
@@ -127,35 +121,6 @@ def _validate_cnmc_postal_code(enabled: bool, value: Any) -> str | None:
     if not isinstance(value, str) or len(value) != 5 or not value.isdigit():
         return "invalid_postal_code"
     return None
-
-
-def _validate_cnmc_autoconsumption(
-    enabled: Any, raw_power: Any, raw_installation_date: Any, today: date
-) -> tuple[Decimal, date] | str | None:
-    """Validate manually supplied PV settings without silently guessing."""
-    if type(enabled) is not bool:
-        return "invalid_cnmc_autoconsumption"
-    if not enabled:
-        return None
-    if not isinstance(raw_power, str):
-        return "invalid_cnmc_pv_power"
-    try:
-        power = Decimal(raw_power.strip())
-    except (InvalidOperation, ValueError):
-        return "invalid_cnmc_pv_power"
-    if not power.is_finite() or power <= 0:
-        return "invalid_cnmc_pv_power"
-    if not isinstance(raw_installation_date, str):
-        return "invalid_cnmc_installation_date"
-    try:
-        installation_date = date.fromisoformat(raw_installation_date.strip())
-    except ValueError:
-        return "invalid_cnmc_installation_date"
-    if installation_date.isoformat() != raw_installation_date.strip():
-        return "invalid_cnmc_installation_date"
-    if installation_date > today:
-        return "invalid_cnmc_installation_date"
-    return power, installation_date
 
 
 def _cups_unique_id(cups: str) -> str:
@@ -438,8 +403,6 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                         options[tariff_entity] = selected_entity
                     else:
                         options.pop(tariff_entity, None)
-                options.pop(LEGACY_OPT_POWER_PRICE_P1_ENTITY, None)
-                options.pop(LEGACY_OPT_POWER_PRICE_P2_ENTITY, None)
                 self._options_draft = options
                 return await self.async_step_init()
             errors["base"] = error
@@ -488,15 +451,6 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
             step_id="tariff",
             data_schema=schema,
             errors=errors or {},
-            description_placeholders={
-                "legacy_power_notice": (
-                    "Old period-based power rates are not used; select a sensor "
-                    "with the total daily charge."
-                    if draft.get(LEGACY_OPT_POWER_PRICE_P1_ENTITY)
-                    or draft.get(LEGACY_OPT_POWER_PRICE_P2_ENTITY)
-                    else ""
-                )
-            },
         )
 
     async def async_step_cnmc(
@@ -519,37 +473,14 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                 if error is not None:
                     errors["base"] = error
                 else:
-                    autoconsumption = _validate_cnmc_autoconsumption(
-                        user_input.get(OPT_CNMC_AUTOCONSUMPTION),
-                        user_input.get(OPT_CNMC_PV_POWER_KW),
-                        user_input.get(OPT_CNMC_PV_INSTALLATION_DATE),
-                        datetime.now(
-                            ZoneInfo(self.hass.config.time_zone)
-                        ).date(),
-                    )
-                    if isinstance(autoconsumption, str):
-                        errors["base"] = autoconsumption
+                    options = dict(self._draft())
+                    options[OPT_CNMC_ENABLED] = enabled
+                    if enabled:
+                        options[OPT_CNMC_POSTAL_CODE] = postal_code
                     else:
-                        options = dict(self._draft())
-                        options[OPT_CNMC_ENABLED] = enabled
-                        options[OPT_CNMC_AUTOCONSUMPTION] = user_input[
-                            OPT_CNMC_AUTOCONSUMPTION
-                        ]
-                        if enabled:
-                            options[OPT_CNMC_POSTAL_CODE] = postal_code
-                        else:
-                            options.pop(OPT_CNMC_POSTAL_CODE, None)
-                        if autoconsumption is not None:
-                            power, installation_date = autoconsumption
-                            options[OPT_CNMC_PV_POWER_KW] = str(power)
-                            options[OPT_CNMC_PV_INSTALLATION_DATE] = (
-                                installation_date.isoformat()
-                            )
-                        else:
-                            options.pop(OPT_CNMC_PV_POWER_KW, None)
-                            options.pop(OPT_CNMC_PV_INSTALLATION_DATE, None)
-                        self._options_draft = options
-                        return await self.async_step_init()
+                        options.pop(OPT_CNMC_POSTAL_CODE, None)
+                    self._options_draft = options
+                    return await self.async_step_init()
 
         return self._show_cnmc_form(errors)
 
@@ -563,12 +494,6 @@ class EnergyDataOptionsFlow(OptionsFlowWithReload):
                         default=draft.get(OPT_CNMC_ENABLED, False),
                     ): bool,
                     probatio.Optional(OPT_CNMC_POSTAL_CODE): str,
-                    probatio.Required(
-                        OPT_CNMC_AUTOCONSUMPTION,
-                        default=draft.get(OPT_CNMC_AUTOCONSUMPTION, False),
-                    ): bool,
-                    probatio.Optional(OPT_CNMC_PV_POWER_KW): str,
-                    probatio.Optional(OPT_CNMC_PV_INSTALLATION_DATE): str,
                 }
             ),
             draft,

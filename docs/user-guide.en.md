@@ -176,18 +176,21 @@ skipped. It does not calculate the current month or fill gaps with zeroes. The
 CNMC sensor shows the latest calculated month, and Recorder keeps a separate
 monthly PVPC statistic distinct from `_tariff_cost`, with the
 `_cnmc_pvpc_total` suffix. Pressing the button again recalculates and replaces
-the previous monthly results.
+the previous monthly results. After a successful run, the coordinator's INFO
+log reports the number of months calculated; it does not include costs or
+consumption data. Home Assistant hides INFO by default; to see it, use
+`logger.set_level` with
+`custom_components.energy_data.coordinator: info`.
 
-Self-consumption is disabled by default. If enabled in the options, enter the
-installed PV power and installation date (`YYYY-MM-DD`). The integration uses
-these settings for complete months from that date; if the date falls
-mid-month, that month is skipped and processing starts with the next complete
-month. PV power and installation date are not retrieved automatically from
-Datadis and must be configured manually. Datadis hourly self-consumption values
-observed so far have matched exported energy; entering power and date does not
-fix that discrepancy, so estimates including self-consumption may be
-inaccurate. A month is skipped if any hourly self-consumption reading is
-missing.
+The request uses the measured hourly consumption curve and sends
+self-consumption as disabled, with self-consumption energy and power set to
+zero. The `selfConsumptionEnergyKWh` readings and exported energy are not sent:
+the semantics of the solar fields on this CNMC route are unverified, and
+Datadis self-consumption values observed so far have matched exported energy.
+Datadis values and statistics remain available but are not used in this
+simulation. The PVPC result does not include export compensation or compare
+free-market offers; configure the relevant tariff sensors for a separate
+estimate of your tariff.
 
 Do not enable this feature unless you agree to that transfer. The service
 contract, result semantics and retention behavior have not been independently
@@ -211,9 +214,7 @@ run during normal synchronization.
   period. The current sensor state is not a substitute for missing history.
 - **CNMC button is unavailable:** enable CNMC in that entry's options. A
   simulation needs at least one closed calendar month with a complete measured
-  hourly curve and a dated contract covering the full month. When
-  self-consumption is detected for that period, every hourly value must also be
-  present.
+  hourly curve and a dated contract covering the full month.
 - **A timestamp is missing:** the source label may be ambiguous. Energy Data
   does not guess the instant; this may reduce statistics or block CNMC.
 

@@ -552,35 +552,6 @@ def test_daily_tariff_charge_is_preserved_on_a_dst_transition_day() -> None:
     assert summary.month_complete_days_eur.quantize(Decimal("0.01")) == Decimal("2.54")
 
 
-def test_legacy_period_power_rates_are_reported_as_partial() -> None:
-    timezone = ZoneInfo("Europe/Madrid")
-    readings = _readings_for_day(date(2026, 12, 1), timezone, 24)
-    hourly_values = {
-        entity_id: {
-            int(item.timestamp.timestamp()): Decimal(value)
-            for item in readings
-            if item.timestamp is not None
-        }
-        for entity_id, value in (("sensor.energy", "0.20"),)
-    }
-
-    summary = calculate_tariff_cost_summary(
-        readings,
-        hourly_values,
-        date(2026, 12, 2),
-        timezone,
-        configured_entities={
-            "energy_price": "sensor.energy",
-        },
-        legacy_power_rates_configured=True,
-    )
-
-    assert summary.covered_days == 0
-    assert summary.month_complete_days_eur is None
-    assert summary.uncovered_hours == 24
-    assert summary.coverage_state == "partial"
-
-
 def test_configured_export_requires_export_data_to_claim_complete_cost() -> None:
     timezone = ZoneInfo("Europe/Madrid")
     readings = [
