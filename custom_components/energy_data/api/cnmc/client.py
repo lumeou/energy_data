@@ -112,11 +112,41 @@ class CNMCClient:
         start_date: date,
         end_date: date,
         power_periods_kw: tuple[Decimal, Decimal],
+        *,
+        autoconsumption: bool = False,
+        autoconsumption_power_kw: Decimal | None = None,
     ) -> CNMCBillEstimate:
         """Upload one complete consumption curve and request its PVPC estimate."""
         csv_content = build_consumption_csv(
             cups, readings, start_date, end_date, self._timezone
         )
+        self_consumption_kwh = Decimal(0)
+        pv_power_kw = Decimal(0)
+        if autoconsumption:
+            if (
+                autoconsumption_power_kw is None
+                or not autoconsumption_power_kw.is_finite()
+                or autoconsumption_power_kw <= 0
+            ):
+                raise CNMCIncompleteConsumption(
+                    "CNMC autoconsumption requires installed PV power"
+                )
+            pv_power_kw = autoconsumption_power_kw
+            selected = [
+                item for item in readings if start_date <= item.local_date <= end_date
+            ]
+            if any(item.self_consumption_kwh is None for item in selected):
+                raise CNMCIncompleteConsumption(
+                    "CNMC requires complete measured self-consumption"
+                )
+            self_consumption_kwh = sum(
+                (
+                    item.self_consumption_kwh
+                    for item in selected
+                    if item.self_consumption_kwh is not None
+                ),
+                Decimal(0),
+            )
         encoded_curve = base64.b64encode(csv_content.encode("utf-8")).decode("ascii")
         try:
             async with self._session.post(
@@ -167,11 +197,12 @@ class CNMCClient:
             "vivienda": "false",
             "tarifa": "4",
             "calculoAntiguo": "false",
-            "autoconsumo": "false",
+            "autoconsumo": str(autoconsumption).lower(),
             "perfilConsumo": "0",
             "fechaInicio": period_start.isoformat(),
             "fechaFin": end_date.isoformat(),
-            "potenciaAutoconsumo": "3.5",
+            "energiaAutoconsumo": format(self_consumption_kwh, "f"),
+            "potenciaAutoconsumo": format(pv_power_kw, "f"),
             "inicioPFacturacion": str(start_timestamp),
             "finPFacturacion": str(end_timestamp),
         }

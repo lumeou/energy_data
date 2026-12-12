@@ -6,7 +6,7 @@ import hashlib
 import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder import get_instance
@@ -29,7 +29,9 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util.unit_conversion import EnergyConverter
 
+from .api.cnmc.client import build_consumption_csv
 from .api.cnmc.exceptions import CNMCError, CNMCIncompleteConsumption
+from .api.cnmc.models import CNMCBillEstimate
 from .api.provider import (
     EnergyDataProvider,
     EnergyDataProviderAuthenticationError,
@@ -43,8 +45,11 @@ from .const import (
     LEGACY_OPT_POWER_PRICE_P1_ENTITY,
     LEGACY_OPT_POWER_PRICE_P2_ENTITY,
     OPT_ADDITIONAL_CHARGES,
+    OPT_CNMC_AUTOCONSUMPTION,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
+    OPT_CNMC_PV_INSTALLATION_DATE,
+    OPT_CNMC_PV_POWER_KW,
     STORE_VERSION,
     SYNC_OVERLAP,
     UPDATE_INTERVAL,
@@ -84,7 +89,6 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .api.cnmc.client import CNMCClient
-    from .api.cnmc.models import CNMCBillEstimate
 _LOGGER = logging.getLogger(__name__)
 _STORE_KEY = "electricity_data"
 _STATISTICS_EARLIEST_TIME = datetime(1970, 1, 1, tzinfo=UTC)
@@ -110,6 +114,21 @@ def _statistics_start_time(start_date: date, timezone: ZoneInfo) -> datetime:
         # Recorder subtracts the statistic period from this value while clearing.
         return _STATISTICS_EARLIEST_TIME
     return datetime.combine(start_date, time.min, tzinfo=timezone).astimezone(UTC)
+
+
+def _cnmc_contract_for_period(
+    contracts: tuple[Contract, ...], start_date: date, end_date: date
+) -> Contract | None:
+    """Return one dated contract covering the whole CNMC billing month."""
+    matching = [
+        contract
+        for contract in contracts
+        if contract.start_date is not None
+        and contract.start_date <= start_date
+        and (contract.end_date is None or contract.end_date >= end_date)
+        and len(contract.contracted_power_kw) >= 2
+    ]
+    return matching[0] if len(matching) == 1 else None
 
 
 def _entry_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -155,6 +174,7 @@ class EnergyData:
     as_of_date: date | None = None
     tariff_profile_costs: tuple[TariffProfileCost, ...] = ()
     cnmc_estimate: CNMCBillEstimate | None = None
+    cnmc_estimates: tuple[CNMCBillEstimate, ...] = ()
 
     def tariff_cost_for_profile(self, profile_id: str) -> TariffCostSummary:
         """Return the calculated cost summary for a configured profile."""
@@ -323,9 +343,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         """Fetch new readings and update the local history."""
         force_full_sync = self._force_full_sync_requested
         self._force_full_sync_requested = False
-        use_cached_store = (
-            self._use_cached_store_on_startup and not force_full_sync
-        )
+        use_cached_store = self._use_cached_store_on_startup and not force_full_sync
         self._use_cached_store_on_startup = False
         now = datetime.now(self.timezone)
         today = now.date()
@@ -431,11 +449,10 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             merged_readings,
             now,
             statistics_start=(
-                date.min
-                if self.data is None or force_full_sync
-                else consumption_start
+                date.min if self.data is None or force_full_sync else consumption_start
             ),
         )
+        stored_cnmc_estimates = self._load_cnmc_estimates()
         data = EnergyData(
             supply=self.supply,
             contracts=tuple(contracts),
@@ -446,16 +463,19 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             energy_cost=energy_cost,
             tariff_cost=tariff_cost,
             tariff_profile_costs=tariff_profile_costs,
-            cnmc_estimate=self.data.cnmc_estimate if self.data else None,
+            cnmc_estimate=(
+                self.data.cnmc_estimate
+                if self.data
+                else (stored_cnmc_estimates[-1] if stored_cnmc_estimates else None)
+            ),
+            cnmc_estimates=tuple(stored_cnmc_estimates),
         )
         if not use_cached_store:
             stored = self._serialize(data)
             await self._store.async_save(stored)
             self._stored = stored
         statistics_start = (
-            date.min
-            if force_full_sync or use_cached_store
-            else consumption_start
+            date.min if force_full_sync or use_cached_store else consumption_start
         )
         self._import_reading_statistics(data, statistics_start)
         return data
@@ -583,14 +603,18 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         if profile_id is not None and not selected_profiles:
             raise KeyError(f"No tariff profile exists for {profile_id}")
         if resolved_start is None or resolved_end is None:
-            return resolved_start, resolved_end, tuple(
-                TariffProfileHistory(
-                    profile.profile_id,
-                    profile.name,
-                    _tariff_cost_statistic_id(self.supply_id, profile.profile_id),
-                    TariffCostHistory((), ()),
-                )
-                for profile in selected_profiles
+            return (
+                resolved_start,
+                resolved_end,
+                tuple(
+                    TariffProfileHistory(
+                        profile.profile_id,
+                        profile.name,
+                        _tariff_cost_statistic_id(self.supply_id, profile.profile_id),
+                        TariffCostHistory((), ()),
+                    )
+                    for profile in selected_profiles
+                ),
             )
 
         entities_by_profile = {
@@ -647,9 +671,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             unit_class=None,
             unit_of_measurement=CURRENCY_EURO,
         )
-        import_start = (
-            date.min if start_date == date.min else start_date - SYNC_OVERLAP
-        )
+        import_start = date.min if start_date == date.min else start_date - SYNC_OVERLAP
         start_time = _statistics_start_time(import_start, self.timezone)
         end_time = datetime.now(UTC)
         if start_time >= end_time:
@@ -667,9 +689,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             cumulative += amount
             if timestamp.astimezone(self.timezone).date() < import_start:
                 continue
-            start = timestamp.astimezone(UTC).replace(
-                minute=0, second=0, microsecond=0
-            )
+            start = timestamp.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
             statistics.append(
                 StatisticData(
                     start=start,
@@ -954,8 +974,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         """Identify overlapping provider labels across resolved/unresolved updates."""
         if item.source_date is not None and item.source_time is not None:
             return (
-                f"source:{item.source_date}:{item.source_time}:"
-                f"{item.local_occurrence}"
+                f"source:{item.source_date}:{item.source_time}:{item.local_occurrence}"
             )
         return f"local:{item.local_date}:{item.local_time}:{item.local_occurrence}"
 
@@ -984,11 +1003,85 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
                 "maximum_demand_synced_through": (self._stored or {}).get(
                     "maximum_demand_synced_through"
                 ),
+                "cnmc_estimates": [
+                    self._serialize_cnmc_estimate(item) for item in data.cnmc_estimates
+                ],
             }
         )
         if data.last_synced is not None:
             stored["last_synced"] = data.last_synced.isoformat()
         return stored
+
+    @staticmethod
+    def _serialize_cnmc_estimate(estimate: CNMCBillEstimate) -> dict[str, str | None]:
+        """Serialize a monthly CNMC result without request or account data."""
+        return {
+            "start_date": estimate.start_date.isoformat(),
+            "end_date": estimate.end_date.isoformat(),
+            "total_eur": str(estimate.total_eur),
+            "energy_eur": (
+                str(estimate.energy_eur) if estimate.energy_eur is not None else None
+            ),
+            "power_eur": (
+                str(estimate.power_eur) if estimate.power_eur is not None else None
+            ),
+            "rent_eur": (
+                str(estimate.rent_eur) if estimate.rent_eur is not None else None
+            ),
+            "tax_eur": (
+                str(estimate.tax_eur) if estimate.tax_eur is not None else None
+            ),
+        }
+
+    def _load_cnmc_estimates(self) -> list[CNMCBillEstimate]:
+        """Restore saved monthly CNMC estimates from the local store."""
+        if not self._stored:
+            return []
+        raw_estimates = self._stored.get("cnmc_estimates", [])
+        if not isinstance(raw_estimates, list):
+            raise ValueError("Stored CNMC estimates are invalid")
+        estimates: list[CNMCBillEstimate] = []
+        for item in raw_estimates:
+            if not isinstance(item, dict):
+                raise ValueError("Stored CNMC estimate is invalid")
+
+            def parse_amount(
+                raw_value: Any, *, required: bool = False
+            ) -> Decimal | None:
+                if raw_value is None and not required:
+                    return None
+                if not isinstance(raw_value, str):
+                    raise ValueError("Stored CNMC estimate amount is invalid")
+                try:
+                    amount = Decimal(raw_value)
+                except InvalidOperation:
+                    raise ValueError("Stored CNMC estimate amount is invalid") from None
+                if not amount.is_finite():
+                    raise ValueError("Stored CNMC estimate amount is invalid")
+                return amount
+
+            total = parse_amount(item.get("total_eur"), required=True)
+            if total is None:
+                raise ValueError("Stored CNMC estimate total is missing")
+            try:
+                start_date = date.fromisoformat(item["start_date"])
+                end_date = date.fromisoformat(item["end_date"])
+            except KeyError, TypeError, ValueError:
+                raise ValueError("Stored CNMC estimate period is invalid") from None
+            if start_date > end_date:
+                raise ValueError("Stored CNMC estimate period is invalid")
+            estimates.append(
+                CNMCBillEstimate(
+                    start_date=start_date,
+                    end_date=end_date,
+                    total_eur=total,
+                    energy_eur=parse_amount(item.get("energy_eur")),
+                    power_eur=parse_amount(item.get("power_eur")),
+                    rent_eur=parse_amount(item.get("rent_eur")),
+                    tax_eur=parse_amount(item.get("tax_eur")),
+                )
+            )
+        return sorted(estimates, key=lambda item: item.start_date)
 
     async def _async_persist_partial(
         self,
@@ -1021,9 +1114,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             )
         if replace_maximum_demand:
             if maximum_demand is None:
-                raise ValueError(
-                    "Replacing maximum demand needs a successful response"
-                )
+                raise ValueError("Replacing maximum demand needs a successful response")
             stored_maximum_demand = maximum_demand
         else:
             stored_maximum_demand = self._merge_maximum(
@@ -1050,6 +1141,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             if maximum_demand_synced_through is not None
             else (self._stored or {}).get("maximum_demand_synced_through")
         )
+        stored["cnmc_estimates"] = (self._stored or {}).get("cnmc_estimates", [])
         await self._store.async_save(stored)
         self._stored = stored
 
@@ -1173,9 +1265,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
             unit_class=EnergyConverter.UNIT_CLASS,
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
-        import_start = (
-            date.min if start_date == date.min else start_date - SYNC_OVERLAP
-        )
+        import_start = date.min if start_date == date.min else start_date - SYNC_OVERLAP
         start_time = _statistics_start_time(import_start, self.timezone)
         end_time = datetime.now(UTC)
         if start_time >= end_time:
@@ -1240,45 +1330,204 @@ class EnergyDataCoordinator(DataUpdateCoordinator[EnergyData]):
         )
         self.async_set_updated_data(data)
         self._import_reading_statistics(data, date.min)
+        self._import_cnmc_statistics(data.cnmc_estimates)
 
     async def async_simulate_cnmc(self) -> None:
-        """Request a PVPC estimate after explicit per-entry CNMC opt-in."""
+        """Recalculate all complete monthly PVPC estimates after explicit opt-in."""
         if not self.cnmc_enabled:
             raise UpdateFailed("CNMC data sharing is not enabled")
         if self.data is None:
             raise UpdateFailed("No electricity history is loaded")
         postal_code = self.config_entry.options.get(OPT_CNMC_POSTAL_CODE)
-        contract = self.data.current_contract
+        contracts = self.data.contracts
         if (
             not isinstance(postal_code, str)
             or len(postal_code) != 5
             or not postal_code.isdigit()
-            or contract is None
-            or len(contract.contracted_power_kw) < 2
+            or not any(len(contract.contracted_power_kw) >= 2 for contract in contracts)
         ):
             raise UpdateFailed(
                 "CNMC simulation requires postal code and two power periods"
             )
 
-        today = datetime.now(self.timezone).date()
-        start_date = today.replace(day=1)
-        end_date = today - timedelta(days=1)
-        if start_date > end_date:
-            raise UpdateFailed("CNMC simulation requires at least one complete day")
-        try:
-            estimate = await self.cnmc_client.async_calculate_bill(
-                self.supply.cups,
-                postal_code,
-                list(self.data.consumption),
-                start_date,
-                end_date,
-                (contract.contracted_power_kw[0], contract.contracted_power_kw[1]),
-            )
-        except CNMCIncompleteConsumption as err:
+        autoconsumption_enabled = self.config_entry.options.get(
+            OPT_CNMC_AUTOCONSUMPTION, False
+        )
+        if type(autoconsumption_enabled) is not bool:
             raise UpdateFailed(
-                "CNMC requires complete measured hourly consumption"
-            ) from err
+                "CNMC autoconsumption setting is invalid"
+            )
+        autoconsumption_power: Decimal | None = None
+        autoconsumption_start: date | None = None
+        if autoconsumption_enabled:
+            raw_power = self.config_entry.options.get(OPT_CNMC_PV_POWER_KW)
+            raw_start = self.config_entry.options.get(
+                OPT_CNMC_PV_INSTALLATION_DATE
+            )
+            try:
+                autoconsumption_power = Decimal(str(raw_power))
+            except (InvalidOperation, ValueError):
+                raise UpdateFailed(
+                    "CNMC autoconsumption requires valid PV power and "
+                    "installation date"
+                ) from None
+            if (
+                not autoconsumption_power.is_finite()
+                or autoconsumption_power <= 0
+                or not isinstance(raw_start, str)
+            ):
+                raise UpdateFailed(
+                    "CNMC autoconsumption requires valid PV power and "
+                    "installation date"
+                )
+            try:
+                autoconsumption_start = date.fromisoformat(raw_start)
+            except ValueError:
+                raise UpdateFailed(
+                    "CNMC autoconsumption requires valid PV power and "
+                    "installation date"
+                ) from None
+            if autoconsumption_start.isoformat() != raw_start:
+                raise UpdateFailed(
+                    "CNMC autoconsumption requires valid PV power and "
+                    "installation date"
+                )
+
+        today = datetime.now(self.timezone).date()
+        if autoconsumption_start is not None and autoconsumption_start > today:
+            raise UpdateFailed("CNMC PV installation date cannot be in the future")
+        last_date = today.replace(day=1) - timedelta(days=1)
+        readings = list(self.data.consumption)
+        if not readings:
+            raise UpdateFailed("No electricity history is loaded")
+        month_start = min(item.local_date for item in readings).replace(day=1)
+        estimates: list[CNMCBillEstimate] = []
+        try:
+            while month_start <= last_date:
+                following_month = (
+                    date(month_start.year + 1, 1, 1)
+                    if month_start.month == 12
+                    else date(month_start.year, month_start.month + 1, 1)
+                )
+                month_end = min(following_month - timedelta(days=1), last_date)
+                period_contract = _cnmc_contract_for_period(
+                    contracts, month_start, month_end
+                )
+                installation_transition = (
+                    autoconsumption_start is not None
+                    and month_start < autoconsumption_start <= month_end
+                )
+                period_autoconsumption = (
+                    autoconsumption_enabled
+                    and autoconsumption_start is not None
+                    and month_start >= autoconsumption_start
+                )
+                try:
+                    if period_contract is None or installation_transition:
+                        estimate = None
+                    else:
+                        build_consumption_csv(
+                            self.supply.cups,
+                            readings,
+                            month_start,
+                            month_end,
+                            self.timezone,
+                        )
+                    month_readings = [
+                        item
+                        for item in readings
+                        if month_start <= item.local_date <= month_end
+                    ]
+                    has_complete_autoconsumption = (
+                        not period_autoconsumption
+                        or not any(
+                            item.self_consumption_kwh is None
+                            for item in month_readings
+                        )
+                    )
+                    if (
+                        period_contract is not None
+                        and not installation_transition
+                        and has_complete_autoconsumption
+                    ):
+                        estimate = await self.cnmc_client.async_calculate_bill(
+                            self.supply.cups,
+                            postal_code,
+                            readings,
+                            month_start,
+                            month_end,
+                            (
+                                period_contract.contracted_power_kw[0],
+                                period_contract.contracted_power_kw[1],
+                            ),
+                            autoconsumption=period_autoconsumption,
+                            autoconsumption_power_kw=(
+                                autoconsumption_power
+                                if period_autoconsumption
+                                else None
+                            ),
+                        )
+                    else:
+                        estimate = None
+                except CNMCIncompleteConsumption:
+                    estimate = None
+                else:
+                    if estimate is not None:
+                        estimates.append(estimate)
+                month_start = following_month
         except CNMCError as err:
             raise UpdateFailed("CNMC simulation failed") from err
+        if not estimates:
+            raise UpdateFailed(
+                "CNMC requires a complete measured calendar month and contract"
+            )
 
-        self.async_set_updated_data(replace(self.data, cnmc_estimate=estimate))
+        estimates.sort(key=lambda item: item.start_date)
+        data = replace(
+            self.data,
+            cnmc_estimate=estimates[-1],
+            cnmc_estimates=tuple(estimates),
+        )
+        stored = self._serialize(data)
+        await self._store.async_save(stored)
+        self._stored = stored
+        self.async_set_updated_data(data)
+        self._import_cnmc_statistics(data.cnmc_estimates)
+
+    def _import_cnmc_statistics(self, estimates: tuple[CNMCBillEstimate, ...]) -> None:
+        """Import monthly PVPC bill totals as a separate Recorder statistic."""
+        if not estimates:
+            return
+        statistic_id = f"{DOMAIN}:{self.supply_id}_cnmc_pvpc_total"
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name=f"{self.config_entry.title} CNMC PVPC monthly total",
+            source=DOMAIN,
+            statistic_id=statistic_id,
+            unit_class=None,
+            unit_of_measurement=CURRENCY_EURO,
+        )
+        now = datetime.now(UTC)
+        get_instance(self.hass).async_clear_statistics(
+            [statistic_id],
+            start_time=_STATISTICS_EARLIEST_TIME,
+            end_time=now,
+        )
+        cumulative = Decimal(0)
+        statistics: list[StatisticData] = []
+        for estimate in sorted(estimates, key=lambda item: item.end_date):
+            cumulative += estimate.total_eur
+            statistics.append(
+                StatisticData(
+                    start=datetime.combine(
+                        estimate.end_date,
+                        time(hour=23),
+                        tzinfo=self.timezone,
+                    ).astimezone(UTC),
+                    state=float(estimate.total_eur),
+                    sum=float(cumulative),
+                )
+            )
+        if statistics:
+            async_add_external_statistics(self.hass, metadata, statistics)

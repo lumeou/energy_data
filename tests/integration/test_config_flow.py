@@ -28,8 +28,11 @@ from custom_components.energy_data.const import (
     LEGACY_OPT_POWER_PRICE_P1_ENTITY,
     LEGACY_OPT_POWER_PRICE_P2_ENTITY,
     OPT_ADDITIONAL_CHARGES,
+    OPT_CNMC_AUTOCONSUMPTION,
     OPT_CNMC_ENABLED,
     OPT_CNMC_POSTAL_CODE,
+    OPT_CNMC_PV_INSTALLATION_DATE,
+    OPT_CNMC_PV_POWER_KW,
     OPT_ELECTRICITY_TAX_ENTITY,
     OPT_ENERGY_PRICE_ENTITY,
     OPT_EXPORT_COMPENSATION_ENTITY,
@@ -295,13 +298,49 @@ async def test_options_flow_requires_postal_code_for_explicit_cnmc_opt_in(
     )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {OPT_CNMC_ENABLED: True, OPT_CNMC_POSTAL_CODE: "12A"},
+        {
+            OPT_CNMC_ENABLED: True,
+            OPT_CNMC_POSTAL_CODE: "12A",
+            OPT_CNMC_AUTOCONSUMPTION: True,
+            OPT_CNMC_PV_POWER_KW: "5.2",
+            OPT_CNMC_PV_INSTALLATION_DATE: "2024-01-27",
+        },
     )
     assert result["step_id"] == "cnmc"
     assert result["errors"] == {"base": "invalid_postal_code"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {OPT_CNMC_ENABLED: True, OPT_CNMC_POSTAL_CODE: "28013"},
+        {
+            OPT_CNMC_ENABLED: True,
+            OPT_CNMC_POSTAL_CODE: "28013",
+            OPT_CNMC_AUTOCONSUMPTION: True,
+            OPT_CNMC_PV_POWER_KW: "-5.2",
+            OPT_CNMC_PV_INSTALLATION_DATE: "2024-01-27",
+        },
+    )
+    assert result["step_id"] == "cnmc"
+    assert result["errors"] == {"base": "invalid_cnmc_pv_power"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            OPT_CNMC_ENABLED: True,
+            OPT_CNMC_POSTAL_CODE: "28013",
+            OPT_CNMC_AUTOCONSUMPTION: True,
+            OPT_CNMC_PV_POWER_KW: "5.2",
+            OPT_CNMC_PV_INSTALLATION_DATE: "27/01/2024",
+        },
+    )
+    assert result["step_id"] == "cnmc"
+    assert result["errors"] == {"base": "invalid_cnmc_installation_date"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            OPT_CNMC_ENABLED: True,
+            OPT_CNMC_POSTAL_CODE: "28013",
+            OPT_CNMC_AUTOCONSUMPTION: True,
+            OPT_CNMC_PV_POWER_KW: "5.2",
+            OPT_CNMC_PV_INSTALLATION_DATE: "2024-01-27",
+        },
     )
     assert result["step_id"] == "init"
     result = await hass.config_entries.options.async_configure(
@@ -310,6 +349,9 @@ async def test_options_flow_requires_postal_code_for_explicit_cnmc_opt_in(
     assert result["type"] == "create_entry"
     assert entry.options[OPT_CNMC_ENABLED] is True
     assert entry.options[OPT_CNMC_POSTAL_CODE] == "28013"
+    assert entry.options[OPT_CNMC_AUTOCONSUMPTION] is True
+    assert entry.options[OPT_CNMC_PV_POWER_KW] == "5.2"
+    assert entry.options[OPT_CNMC_PV_INSTALLATION_DATE] == "2024-01-27"
 
 
 @pytest.mark.parametrize(

@@ -168,15 +168,33 @@ import; otherwise the energy may be counted twice.
 
 CNMC PVPC simulation is disabled by default and configured separately for each
 supply, independently from tariff profiles. Enabling the option makes its
-button available; the actual request is made only when you press that button.
-The request sends supply and postal-code information, contracted powers and the
-complete measured consumption curve required for the selected period to the
-external CNMC simulator.
+button available; requests are made only when you press it. The action
+calculates each closed calendar month with a complete measured hourly curve
+and one dated contract covering the whole month with both power values. Months
+without that contract, including months with a mid-month contract change, are
+skipped. It does not calculate the current month or fill gaps with zeroes. The
+CNMC sensor shows the latest calculated month, and Recorder keeps a separate
+monthly PVPC statistic distinct from `_tariff_cost`, with the
+`_cnmc_pvpc_total` suffix. Pressing the button again recalculates and replaces
+the previous monthly results.
+
+Self-consumption is disabled by default. If enabled in the options, enter the
+installed PV power and installation date (`YYYY-MM-DD`). The integration uses
+these settings for complete months from that date; if the date falls
+mid-month, that month is skipped and processing starts with the next complete
+month. PV power and installation date are not retrieved automatically from
+Datadis and must be configured manually. Datadis hourly self-consumption values
+observed so far have matched exported energy; entering power and date does not
+fix that discrepancy, so estimates including self-consumption may be
+inaccurate. A month is skipped if any hourly self-consumption reading is
+missing.
 
 Do not enable this feature unless you agree to that transfer. The service
 contract, result semantics and retention behavior have not been independently
 verified. The CNMC result is a separate PVPC simulation; it is not the
-configured-tariff estimate or a comparison of arbitrary market offers.
+configured-tariff estimate or a comparison of arbitrary market offers. The
+action may send one external request per available complete month; it does not
+run during normal synchronization.
 
 ## Troubleshooting
 
@@ -192,8 +210,10 @@ configured-tariff estimate or a comparison of arbitrary market offers.
   expected unit, `measurement` state class and hourly Recorder history for the
   period. The current sensor state is not a substitute for missing history.
 - **CNMC button is unavailable:** enable CNMC in that entry's options. A
-  simulation also needs a complete measured curve; estimated or unresolved
-  intervals are not filled with zero.
+  simulation needs at least one closed calendar month with a complete measured
+  hourly curve and a dated contract covering the full month. When
+  self-consumption is detected for that period, every hourly value must also be
+  present.
 - **A timestamp is missing:** the source label may be ambiguous. Energy Data
   does not guess the instant; this may reduce statistics or block CNMC.
 

@@ -175,16 +175,33 @@ contrario, la energía podría contabilizarse dos veces.
 ## Estimación CNMC y envío de datos
 
 La simulación PVPC de CNMC está desactivada por defecto y se configura por
-suministro, de forma independiente de los perfiles tarifarios. Habilitar la opción deja disponible el botón; la petición solo se
-realiza al pulsarlo. Se envían al simulador externo los datos del suministro y
-código postal, las potencias contratadas y la curva completa de consumo medido
-del periodo seleccionado.
+suministro, de forma independiente de los perfiles tarifarios. Habilitar la
+opción deja disponible el botón; las peticiones solo se realizan al pulsarlo.
+La acción calcula cada mes natural cerrado con consumo horario medido completo
+y un contrato fechado que cubra el mes entero y aporte ambas potencias. Omite
+los meses sin ese contrato, incluidos los que tienen un cambio de contrato
+dentro del mes. No calcula el mes en curso ni completa huecos con ceros. El
+sensor CNMC muestra el resultado del último mes calculado y Recorder mantiene
+una estadística PVPC mensual independiente de `_tariff_cost`, con sufijo
+`_cnmc_pvpc_total`. Al volver a pulsar el botón se recalculan y reemplazan los
+meses anteriores.
+
+El autoconsumo está desactivado por defecto. Si lo activas en las opciones,
+introduce la potencia FV instalada y la fecha de instalación (`AAAA-MM-DD`).
+La integración aplica esos datos a los meses completos desde esa fecha; si cae
+a mitad de mes, omite ese mes y empieza el siguiente. La potencia y la fecha
+no se recuperan automáticamente de Datadis y deben configurarse manualmente.
+Los valores horarios de autoconsumo de Datadis observados hasta ahora
+coinciden con la energía vertida; configurar potencia y fecha no corrige esa
+discrepancia, así que los resultados con autoconsumo pueden ser inexactos. Si
+falta alguna lectura horaria de autoconsumo, se omite ese mes.
 
 No habilites esta función si no aceptas esa transferencia. El contrato del
 servicio, el significado de los resultados y su política de retención no se
 han verificado de forma independiente. El resultado CNMC es una simulación
 PVPC separada; no es el cálculo de tarifa configurada ni una comparación de
-ofertas comerciales arbitrarias.
+ofertas comerciales arbitrarias. Puede ejecutarse una petición externa por
+cada mes completo disponible; no se ejecuta durante la sincronización normal.
 
 ## Resolución de problemas
 
@@ -201,8 +218,10 @@ ofertas comerciales arbitrarias.
   histórico horario de Recorder para cada sensor seleccionado. El estado
   actual no sustituye al histórico ausente.
 - **Botón CNMC no disponible:** habilita CNMC en las opciones de esa entrada.
-  Además, se necesita una curva medida completa; las horas estimadas o sin
-  resolver no se rellenan con cero.
+  La acción necesita al menos un mes natural cerrado con curva medida horaria
+  completa y un contrato fechado que cubra el mes entero. Si el autoconsumo
+  está detectado para ese periodo, también hacen falta valores horarios de
+  autoconsumo para todas las lecturas del mes.
 - **Falta un instante:** la etiqueta de origen puede ser ambigua. Energy Data
   no adivina la hora; esto puede reducir las estadísticas o impedir CNMC.
 

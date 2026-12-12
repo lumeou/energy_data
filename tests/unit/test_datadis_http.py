@@ -330,6 +330,31 @@ async def test_get_reauthenticates_once_after_unauthorized_response() -> None:
     assert session.get_calls[1][1]["headers"] == {"Authorization": "Bearer fresh-token"}
 
 
+async def test_get_reports_unauthorized_after_single_reauthentication() -> None:
+    session = _Session(
+        _Response(b"", "text/plain"),
+        responses=[
+            _Response(b"", "text/plain", status=401),
+            _Response(b"", "text/plain", status=401),
+        ],
+        post_response=_Response(b"fresh-token", "text/plain"),
+    )
+    client = DatadisClient(
+        session,  # type: ignore[arg-type]
+        "test-user",
+        "test-password",
+        ZoneInfo("Europe/Madrid"),
+    )
+    client._token = "expired-token"
+
+    with pytest.raises(
+        DatadisAuthenticationError, match="rejected the authenticated request"
+    ):
+        await client.async_get_supplies()
+
+    assert len(session.get_calls) == 2
+
+
 @pytest.mark.parametrize(
     ("response", "error"),
     [
@@ -349,8 +374,10 @@ async def test_get_rejects_transport_status_encoding_and_non_object_json(
     )
     client._token = "token"
 
-    with pytest.raises(error):
+    with pytest.raises(error) as raised:
         await client.async_get_supplies()
+    if response.status == 503:
+        assert str(raised.value) == "Datadis returned HTTP 503"
 
 
 @pytest.mark.parametrize("error", [TimeoutError(), ClientError("synthetic failure")])

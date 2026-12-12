@@ -412,6 +412,18 @@ class DatadisClient:
         retry_auth: bool = True,
     ) -> dict[str, Any]:
         """Make an authenticated GET request and validate its JSON root."""
+        return await self._async_request_json(
+            url, params=params, retry_auth=retry_auth
+        )
+
+    async def _async_request_json(
+        self,
+        url: str,
+        params: dict[str, str | int] | None = None,
+        *,
+        retry_auth: bool = True,
+    ) -> dict[str, Any]:
+        """Make an authenticated request and validate its JSON root."""
         if self._token is None:
             await self.async_authenticate()
         try:
@@ -424,12 +436,20 @@ class DatadisClient:
                 if response.status == 401 and retry_auth:
                     self._token = None
                     await self.async_authenticate()
-                    return await self._async_get_json(url, params, retry_auth=False)
+                    return await self._async_request_json(
+                        url,
+                        params,
+                        retry_auth=False,
+                    )
+                if response.status == 401:
+                    raise DatadisAuthenticationError(
+                        "Datadis rejected the authenticated request"
+                    )
                 if response.status == 429:
                     raise DatadisRateLimitError()
                 if response.status != 200:
                     raise DatadisConnectionError(
-                        "Datadis returned an unsuccessful response"
+                        f"Datadis returned HTTP {response.status}"
                     )
                 try:
                     body = await response.read()

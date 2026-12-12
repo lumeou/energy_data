@@ -67,10 +67,16 @@
       },
       "cnmc": {
         "title": "Configure CNMC simulation",
-        "description": "This setting is separate from tariff profiles. The estimate button sends the configured supply, postal code, contracted powers and complete measured consumption curve to the external CNMC simulator only when enabled.",
+        "description": "This setting is separate from tariff profiles. The button recalculates monthly PVPC estimates for periods with complete measured consumption. CNMC sharing remains opt-in. If you include autoconsumption, enter the installed PV power and installation date; Datadis hourly self-consumption values may be incorrect.",
         "data": {
           "cnmc_enabled": "Enable CNMC PVPC simulation (external data sharing)",
-          "cnmc_postal_code": "Postal code for the CNMC estimate"
+          "cnmc_postal_code": "Postal code for the CNMC estimate",
+          "cnmc_autoconsumption": "Include Datadis hourly self-consumption",
+          "cnmc_pv_power_kw": "Installed PV generation capacity (kW)",
+          "cnmc_pv_installation_date": "PV installation date (YYYY-MM-DD)"
+        },
+        "data_description": {
+          "cnmc_autoconsumption": "Datadis self-consumption readings observed so far have matched exported energy, so estimates using this option may be inaccurate."
         }
       },
       "tariff_profiles": {
@@ -188,6 +194,9 @@
       "duplicate_tariff_profile_name": "Each tariff profile must have a unique name.",
       "invalid_tariff_profile": "The selected tariff profile is no longer available.",
       "invalid_cnmc_enabled": "Choose whether to enable the CNMC simulation.",
+      "invalid_cnmc_autoconsumption": "Choose whether to include autoconsumption.",
+      "invalid_cnmc_pv_power": "Enter a finite PV generation capacity greater than zero.",
+      "invalid_cnmc_installation_date": "Enter a valid installation date in YYYY-MM-DD format that is not in the future.",
       "invalid_extra_charge_name": "Enter a charge name of up to 64 characters.",
       "duplicate_extra_charge_name": "Each additional charge must have a unique name.",
       "invalid_extra_charge_basis": "Choose a supported charge basis.",
@@ -352,19 +361,19 @@
         }
       },
       "cnmc_total_cost": {
-        "name": "CNMC PVPC total estimate"
+        "name": "Latest monthly CNMC PVPC estimate"
       },
       "cnmc_energy_cost": {
-        "name": "CNMC PVPC energy component"
+        "name": "Latest monthly CNMC PVPC energy component"
       },
       "cnmc_power_cost": {
-        "name": "CNMC PVPC power component"
+        "name": "Latest monthly CNMC PVPC power component"
       },
       "cnmc_rent_cost": {
-        "name": "CNMC PVPC meter rental"
+        "name": "Latest monthly CNMC PVPC meter rental"
       },
       "cnmc_tax_cost": {
-        "name": "CNMC PVPC tax component"
+        "name": "Latest monthly CNMC PVPC tax component"
       },
       "contracted_power_p1": {
         "name": "Contracted power P1"

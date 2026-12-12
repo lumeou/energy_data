@@ -10,7 +10,12 @@ if TYPE_CHECKING:
 
     from aiohttp import ClientSession
 
-    from ..models import ConsumptionReading, Contract, MaximumDemand, Supply
+    from ..models import (
+        ConsumptionReading,
+        Contract,
+        MaximumDemand,
+        Supply,
+    )
 
 
 class EnergyDataProviderError(Exception):

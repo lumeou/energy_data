@@ -250,6 +250,58 @@ async def test_cnmc_client_posts_curve_and_parses_bill_components() -> None:
     _, get_kwargs = session.get_args
     assert get_kwargs["params"]["codigoPostal"] == "28013"
     assert get_kwargs["params"]["curvaConsumo"] == "curve123"
+    assert get_kwargs["params"]["autoconsumo"] == "false"
+    assert get_kwargs["params"]["energiaAutoconsumo"] == "0"
+    assert get_kwargs["params"]["potenciaAutoconsumo"] == "0"
+
+
+@pytest.mark.asyncio
+async def test_cnmc_client_sends_self_consumption_and_installed_power() -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    start = date(2026, 12, 1)
+    readings = [
+        replace(item, self_consumption_kwh=Decimal("0.25"))
+        for item in _readings(start, 2, timezone)
+    ]
+    session = _Session()
+    client = CNMCClient(session, timezone)
+
+    await client.async_calculate_bill(
+        "ES0000000000000000AA",
+        "28013",
+        readings,
+        start,
+        date(2026, 12, 2),
+        (Decimal("4.6"), Decimal("4.6")),
+        autoconsumption=True,
+        autoconsumption_power_kw=Decimal("5.2"),
+    )
+
+    _, get_kwargs = session.get_args
+    assert get_kwargs["params"]["autoconsumo"] == "true"
+    assert get_kwargs["params"]["energiaAutoconsumo"] == "12.00"
+    assert get_kwargs["params"]["potenciaAutoconsumo"] == "5.2"
+
+
+@pytest.mark.asyncio
+async def test_cnmc_client_rejects_missing_installed_pv_power_before_upload() -> None:
+    timezone = ZoneInfo("Europe/Madrid")
+    start = date(2026, 12, 1)
+    session = _Session()
+    client = CNMCClient(session, timezone)
+
+    with pytest.raises(CNMCIncompleteConsumption, match="installed PV power"):
+        await client.async_calculate_bill(
+            "ES0000000000000000AA",
+            "28013",
+            _readings(start, 2, timezone),
+            start,
+            date(2026, 12, 2),
+            (Decimal("4.6"), Decimal("4.6")),
+            autoconsumption=True,
+        )
+
+    assert session.post_args is None
 
 
 @pytest.mark.parametrize(

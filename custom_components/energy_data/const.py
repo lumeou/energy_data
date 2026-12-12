@@ -26,5 +26,8 @@ OPT_TARIFF_PROFILE_NAME = "tariff_profile_name"
 OPT_TARIFF_PROFILES = "tariff_profiles"
 OPT_CNMC_ENABLED = "cnmc_enabled"
 OPT_CNMC_POSTAL_CODE = "cnmc_postal_code"
+OPT_CNMC_AUTOCONSUMPTION = "cnmc_autoconsumption"
+OPT_CNMC_PV_POWER_KW = "cnmc_pv_power_kw"
+OPT_CNMC_PV_INSTALLATION_DATE = "cnmc_pv_installation_date"
 
 ATTRIBUTION = "Data provided by Datadis"
