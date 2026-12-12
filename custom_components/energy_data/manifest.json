@@ -1,12 +1,12 @@
 {
   "domain": "energy_data",
   "name": "Energy Data",
-  "codeowners": [],
+  "codeowners": ["@lumeou"],
   "config_flow": true,
   "dependencies": ["recorder"],
-  "documentation": "https://github.com/",
+  "documentation": "https://github.com/lumeou/energy_data",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/",
+  "issue_tracker": "https://github.com/lumeou/energy_data/issues",
   "requirements": [],
   "version": "0.1.0"
 }
