@@ -13,8 +13,8 @@ Home Assistant Core.
 
 ## Decisión
 
-- Distribuir inicialmente mediante HACS, alojando el código en un repositorio
-  GitHub del usuario: <https://github.com/lumeou/energy_data>.
+- Distribuir inicialmente mediante HACS, alojando el código en el repositorio
+  GitHub del proyecto: <https://github.com/lumeou/energy_data>.
 - Reconsiderar una posible contribución a Home Assistant Core cuando el
   proyecto esté más maduro.
 - No publicar ni declarar soporte general hasta cerrar los gates del MVP y
@@ -24,17 +24,15 @@ Home Assistant Core.
 
 - La decisión selecciona el canal inicial, pero no significa que la
   integración ya esté publicada o disponible en HACS.
-- El repositorio aún debe crearse o confirmarse y el código debe revisarse
-  antes de subirlo. La visibilidad del repositorio queda pendiente; para una
-  distribución general mediante HACS deberá ser accesible a sus usuarios.
-- Los metadatos de publicación, branding y proceso de releases se concretarán
-  antes de publicar.
+- El repositorio existe y está en preparación para hacerse público. La
+  integración aún no se ha publicado como release de HACS.
+- Antes de publicar, deben cerrarse los gates del MVP, revisarse los requisitos
+  de HACS y validarse los recursos de marca. El icono actual está por debajo
+  del tamaño recomendado por Home Assistant.
 - No se declaran un tier de Home Assistant Core ni sus metadatos mientras esa
   posibilidad siga aplazada.
 
 ## Evidencia
 
-- Decisión del usuario: «El canal de distribución en principio será mediante
-  HACS como el resto de proyectos en el workspace. Subiremos este código a mi
-  github. Cuando lo tengamos más maduro ya veremos.»
-- URL indicada por el usuario: <https://github.com/lumeou/energy_data>.
+- El repositorio del proyecto y sus metadatos de integración están configurados
+  para la distribución inicial mediante HACS.

@@ -23,7 +23,7 @@ and the maximum backfill each provider allows.
 - [Architecture and product decisions (ADRs)](docs/decisions/README.md)
 - [Version compatibility](VERSIONS.md)
 
-The integration is not yet published. See the user guide for development
+No release is published to HACS yet. See the user guide for development
 installation and configuration, and the development guide for tests and
 optional local validation.
 
@@ -55,6 +55,6 @@ localmente y el máximo backfill que permita cada proveedor.
 - [Decisiones de arquitectura y producto (ADR)](docs/decisions/README.md)
 - [Compatibilidad de versiones](VERSIONS.md)
 
-La integración todavía no está publicada. Consulta la guía de usuario para la
-instalación de desarrollo y configuración, y la guía de desarrollo para las
+Todavía no hay una release publicada en HACS. Consulta la guía de usuario para
+la instalación de desarrollo y configuración, y la guía de desarrollo para las
 pruebas y validaciones locales opcionales.

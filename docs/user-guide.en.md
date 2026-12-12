@@ -10,7 +10,7 @@ entities you select.
 
 ## Install
 
-The integration is not yet published. For a development installation, copy
+No release is available through HACS yet. For a development installation, copy
 `custom_components/energy_data` into the `custom_components` directory of your
 Home Assistant configuration, restart Home Assistant, then add **Energy Data**
 from **Settings → Devices & services**.

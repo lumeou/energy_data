@@ -8,7 +8,7 @@
 
 El alcance del MVP mantiene una estimación PVPC junto a la estimación de la tarifa configurada. La simulación requiere enviar curvas horarias de consumo a un servicio externo y asociarlas al suministro. Esos datos son sensibles y el servicio web no ofrece, en la evidencia revisada hasta ahora, un contrato de API estable que permita confirmar de forma independiente el formato, la semántica de los resultados o la retención.
 
-El usuario aceptó la implementación siguiendo el comportamiento de referencia de `ufd_energy` y autorizó pruebas controladas. Una ejecución de julio completó carga y cálculo CNMC, pero no verifica otros meses, autoconsumo, paridad con factura, límites o retención. Una ejecución distinta se detuvo por un `429` de Datadis antes de llegar al paso CNMC. No se necesitan credenciales CNMC.
+Una ejecución controlada completó la carga y el cálculo CNMC para una curva; no verifica otros períodos, paridad con factura, límites o retención. Otra ejecución se detuvo por un `429` de Datadis antes de llegar al paso CNMC. No se necesitan credenciales CNMC.
 
 ## Decisión
 

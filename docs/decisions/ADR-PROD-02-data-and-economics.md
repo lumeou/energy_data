@@ -109,17 +109,14 @@ histórica completa expuesta para graficar.
 
 ## Evidencia
 
-- Instrucción del usuario: «por un lado, la extracción de datos y puesta a
-  disposición en forma de sensores, etc., admitiendo los proveedores que sean
-  (ahora mismo datadis); por otro, el cálculo de costes / facturación,
-  permitiendo configurar tarifas PVPC o mercado libre».
-- Objetivo del usuario: «las gráficas y la generación / estimación de facturas
-  para todo el histórico de datos, y su exposición».
-- Criterio de histórico confirmado por el usuario: todo lo almacenado más el
-  máximo backfill que permita cada proveedor, con cobertura explícita.
-- Aclaración del usuario: «para energy_data una tarifa es simplemente una
-  colección de sensores para cada uno de los conceptos»; Energy Data consume
-  sus valores históricos y no administra sus vigencias.
+- Requisitos de producto: separar adquisición/exposición del cálculo
+  económico; permitir comparar perfiles PVPC o de mercado libre; y exponer
+  resultados históricos aptos para gráficas.
+- Criterio de cobertura: todo el histórico almacenado más el máximo backfill
+  disponible de cada proveedor, con huecos explícitos.
+- Modelo tarifario: cada tarifa es una colección de sensores genéricos; sus
+  valores históricos aportan los cambios temporales y Energy Data no mantiene
+  vigencias propias.
 - Documentación oficial de la [CNMC](https://www.cnmc.es/facil-para-ti/herramientas-utiles/energia):
   distingue la modalidad regulada PVPC de las ofertas de precio libre; su
   simulador PVPC corresponde a suministros de hasta 10 kW abastecidos por una

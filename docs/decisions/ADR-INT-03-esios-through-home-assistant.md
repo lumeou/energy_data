@@ -37,4 +37,5 @@ precio genéricos, sin depender de un dominio de integración concreto.
 
 - Documentación oficial de Home Assistant:
   [Spain electricity hourly pricing (PVPC)](https://www.home-assistant.io/integrations/pvpc_hourly_pricing/)
-- Decisión del usuario: «Usar la integración oficial PVPC de Home Assistant».
+- Decisión de arquitectura: consumir el precio PVPC mediante la integración
+  oficial de Home Assistant y evitar un cliente ESIOS propio.

@@ -74,8 +74,9 @@ en `coordinator.py`; no se necesita una reestructuración masiva. La fachada
 pequeña de captura de ARC-06 está implementada, pero Datadis sigue siendo el
 único adaptador real. TAR-06 permite perfiles nombrados, calcula cada uno
 desde una consulta común al histórico de Recorder y expone entidades mensuales
-independientes. Falta calcular y exponer la serie económica completa para todo
-el histórico. Las tareas pendientes están en
+independientes. HIST-01 añade consultas de costes horarios, diarios y
+mensuales para todo el histórico local, con cobertura explícita y una acción
+con respuesta. Las tareas pendientes están en
 [el roadmap](project/roadmap.md).
 
 ## Componentes y responsabilidades
@@ -88,7 +89,7 @@ el histórico. Las tareas pendientes están en
 | `api/datadis/` | Aísla autenticación, HTTP, validación de respuesta, excepciones, límites históricos y normalización de calidad Datadis. Es experimental y no se toma como contrato oficial. |
 | `api/cnmc/` | Cliente y modelos de la simulación PVPC externa; se usa solo mediante la acción de usuario con la opción habilitada. |
 | `models.py` | Modelos inmutables independientes de Home Assistant; conservan calidad normalizada, timestamps no resueltos y el mínimo contexto de enrutamiento necesario para el proveedor actual. |
-| `coordinator.py` | Orquesta actualizaciones, persistencia, estado de cobertura, publicación de estadísticas y ejecución de reproceso/simulación solicitados; la acción CNMC determina los meses elegibles con potencia FV y fecha de instalación configuradas por el usuario. |
+| `coordinator.py` | Orquesta actualizaciones, persistencia, estado de cobertura, publicación de estadísticas y ejecución de reproceso/simulación solicitados; CNMC usa meses con curva medida completa y contrato válido. |
 | `costs/history.py` | Consulta estadísticas horarias de Recorder y calcula los resúmenes/proyecciones actuales con cobertura explícita. |
 | `costs/calculator.py` | Cálculo horario puro, componentes tarifarios, reglas de impuestos y propagación explícita de entradas faltantes. |
 | `costs/extra_charges.py`, `costs/tariff_profiles.py`, `costs/projection.py` | Validación de cargos y perfiles configurables y proyección del mes natural. |
@@ -213,13 +214,11 @@ cerrados con curva medida horaria completa y un contrato fechado único que
 cubra todo el mes y los recalcula explícitamente. Las estimaciones se guardan
 en el Store y se importan en Recorder bajo una identidad
 CNMC PVPC separada de `_tariff_cost`; un fallo de CNMC no sustituye los
-resultados anteriores. El autoconsumo se configura por entrada y requiere
-potencia FV positiva, fecha manual de instalación y lecturas horarias de
-Datadis completas desde el mes aplicable. La fecha dentro de un mes hace que
-ese mes se omita. Estas lecturas se han observado iguales a la energía
-exportada, por lo que la simulación con autoconsumo puede ser inexacta. Una
-curva incompleta, estimada o temporalmente ambigua no se convierte en una curva
-de ceros. El contrato de servicio aún requiere validación externa; véase
+resultados anteriores. La petición no envía las lecturas de autoconsumo ni
+exportación; los campos solares observados permanecen desactivados y a cero
+porque su semántica no está confirmada para esta ruta. Una curva incompleta,
+estimada o temporalmente ambigua no se convierte en una curva de ceros. El
+contrato de servicio aún requiere validación externa; véase
 [ADR-INT-02](decisions/ADR-INT-02-cnmc-opt-in.md).
 
 ## Identidad y compatibilidad

@@ -50,12 +50,10 @@ no aplicaba.
 
 ## Evidencia
 
-- Aclaración del usuario: «si un cargo no aplica para una fecha no tendremos
-  valor o lo tendremos a 0 (en ambos casos, no deberíamos repercutirlo en la
-  factura)».
-- Decisión del usuario: «energy_data no almacenará vigencias»; la selección de
-  configuración actual se aplica retroactivamente, mientras que el histórico
-  externo determina cuándo hay valor de cargo.
+- Requisito de producto: un cargo sin valor en el histórico se considera no
+  aplicable en ese intervalo; no se repercute en el cálculo.
+- Decisión de diseño: Energy Data no guarda vigencias; la configuración actual
+  se aplica al reprocesar y el histórico del sensor determina cuándo hay cargo.
 - Pruebas sintéticas verifican ausencia de lecturas, ceros explícitos y cargos
   aplicables solo durante parte del período.
 

@@ -11,7 +11,7 @@ tarifarios que seleccionas.
 
 ## Instalación
 
-La integración todavía no está publicada. Para instalarla durante el
+Todavía no hay una release disponible en HACS. Para instalarla durante el
 desarrollo, copia `custom_components/energy_data` en el directorio
 `custom_components` de tu configuración de Home Assistant, reinicia Home
 Assistant y añade **Energy Data** desde **Ajustes → Dispositivos y servicios**.

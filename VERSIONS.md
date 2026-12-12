@@ -2,7 +2,7 @@
 
 | Component | Supported baseline | Notes |
 |---|---:|---|
-| Home Assistant | 2026.11.3 | Selected to match the user's installed version. |
+| Home Assistant | 2026.11.3 | Development baseline used for compatibility checks; not a certification of other versions. |
 | Python | 3.14.2+ | Required by Home Assistant 2026.11.3; development environment verified with Python 3.14.7. |
 | Datadis private API | Experimental | No official compatibility guarantee; endpoint behavior must be revalidated manually. |
 | Recorder history and statistics | 2026.11.3 | Historical tariff inputs use `statistics_during_period`; tariff-cost statistics use `async_add_external_statistics` and are cleared for recalculation with `async_clear_statistics`. These are internal APIs and must be rechecked on HA upgrades. |

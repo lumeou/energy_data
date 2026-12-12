@@ -70,7 +70,7 @@ específica del proveedor.
 
 ## Evidencia
 
-- Aclaración del usuario: «sí, no hace falta un sistema genérico de plugins,
-  pero sí una frontera bien definida, como la fachada que propones».
+- Requisito de arquitectura: mantener una frontera de proveedor definida y
+  pequeña, sin introducir un framework genérico de plugins.
 - Revisión de `coordinator.py`, `__init__.py`, `config_flow.py`,
   `api/provider.py` y `models.py`.

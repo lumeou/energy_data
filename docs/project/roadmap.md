@@ -29,12 +29,11 @@ pruebas con mocks.
 
 ## Cola de ejecución
 
-Esta es la secuencia operativa que se usa cuando el usuario dice «continúa» o
-«siguiente tarea». Avanzar por el primer elemento **Listo** o **En curso**; no
-elegir tareas al azar de las tablas temáticas posteriores. Un elemento
-«Esperando al usuario» o «Bloqueado externo» no autoriza a hacer suposiciones
-ni a iniciar una llamada externa. Las tareas locales de producto no dependen de
-reanudar las validaciones live bloqueadas.
+Esta cola ordena el trabajo pendiente del proyecto. Avanzar por el primer
+elemento **Listo** o **En curso**; no elegir tareas al azar de las tablas
+temáticas posteriores. Un elemento «Esperando al usuario» o «Bloqueado
+externo» requiere resolver su decisión o dependencia antes de continuar. Las
+tareas locales no dependen de reanudar las validaciones live bloqueadas.
 
 | Orden | ID | Estado | Tarea, salida y dependencia |
 |---:|---|---|---|
@@ -238,7 +237,7 @@ acción explícita siguen siendo restricciones del MVP. Véase
 | REL-02 | Pendiente | Definir versionado, migraciones de Config Entry/Store/entidades, política de soporte y proceso de release. |
 | REL-03 | Hecho | Registrar la base de compatibilidad en [VERSIONS.md](../../VERSIONS.md); solo HA 2026.11.3 está fijado en el entorno de desarrollo y 2026.12 aún no está certificado. |
 | REL-04 | Pendiente | Usar la Quality Scale de Home Assistant como checklist progresiva; no anunciar nivel/certificación sin completar sus requisitos aplicables. |
-| REL-05 | Pendiente | Crear o confirmar [lumeou/energy_data](https://github.com/lumeou/energy_data), revisar el código antes de subirlo y, al cerrar los gates del MVP, preparar la publicación HACS: completar metadatos/enlaces, añadir branding y comprobar los requisitos vigentes de HACS. La visibilidad queda por decidir; debe ser accesible públicamente para una distribución general. |
+| REL-05 | En curso | Preparar el repositorio [lumeou/energy_data](https://github.com/lumeou/energy_data) para publicación pública y futura distribución HACS. El manifiesto y los assets de marca existen; revisar los requisitos vigentes, especialmente el tamaño recomendado del icono, antes del primer release. Cerrar primero los gates del MVP y definir mantenimiento/versionado. |
 
 ### 6. Documentación del producto y consolidación
 

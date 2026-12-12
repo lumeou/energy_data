@@ -44,7 +44,7 @@ como un coste diario total.
 
 ## Evidencia
 
-- Decisión del usuario: «Puedo admitir la diferencia de redondeo»; los cálculos
-  siguen siendo estimatorios.
-- Comparación aritmética anterior: la diferencia observada fue de un céntimo
-  por redondeo de líneas; la factura no se conserva como fixture.
+- Criterio de producto: se acepta que una estimación difiera de una factura
+  por el redondeo individual de sus líneas.
+- Una comparación aritmética identificó una diferencia menor debida al
+  redondeo por líneas; no se conserva la factura ni sus importes como fixture.

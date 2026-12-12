@@ -74,7 +74,7 @@ o la hoja de ruta.
 
 | ADR | Estado | Decisión |
 |---|---|---|
-| [ADR-REL-01](ADR-REL-01-hacs-distribution.md) | Aceptada | Distribución inicial mediante HACS desde el repositorio GitHub del usuario; reconsiderar Core cuando el proyecto madure. |
+| [ADR-REL-01](ADR-REL-01-hacs-distribution.md) | Aceptada | Distribución inicial mediante HACS desde el repositorio del proyecto; reconsiderar Core cuando el proyecto madure. |
 
 Las decisiones actuales describen una integración experimental, no un
 producto publicado ni un contrato oficial con Datadis o CNMC. La configuración
